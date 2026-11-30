@@ -193,6 +193,7 @@ function handleEvent_(ev, store, token) {
  *   「手動」          → 列出最近傳訊的客人（附編號）
  *   「手動 王小明」／「手動 3」 → 這位客人 MANUAL_HOURS 小時內，機器人不回關鍵字、預約判讀、中古機現貨、保固說明
  *   「自動 王小明」／「自動 全部」 → 恢復自動回覆；「手動名單」→ 看目前誰是手動
+ *   代號：「停」＝手動、「開」＝自動、「停單」＝手動名單（例：停 王小明、停 3、開 全部）
  * 客人自己按的按鈕（LIFF 預約、訂單、我有興趣、配件、綁定電話）照常處理。
  * 狀態存指令碼屬性 MANUAL_CHAT = { userId: { n: 名字, s: 分店, until: 毫秒 } }（不讀資料庫）；
  * 最近傳訊的客人存快取 recent_chat（6 小時、最多 80 人），客人名字快取 nm_<userId>（6 小時）。
@@ -220,9 +221,10 @@ function rememberChat_(userId, store, token) {
 function hhmm_(ms) { return Utilities.formatDate(new Date(ms), 'Asia/Taipei', 'M/d HH:mm'); }
 // 私訊機器人的指令；不是這類指令回傳 null
 function manualCmd_(uid, text) {
-  var t = String(text || '').replace(/\s+/g, ' ').trim(), mm = t.match(/^(手動|自動)(?:\s+(.+))?$/);
-  if (t.replace(/\s+/g, '') === '手動名單') mm = ['', '名單', ''];
+  var t = String(text || '').replace(/\s+/g, ' ').trim(), mm = t.match(/^(手動|自動|停|開)(?:\s+(.+))?$/);
+  if (/^(手動名單|停單)$/.test(t.replace(/\s+/g, ''))) mm = ['', '名單', ''];
   if (!mm) return null;
+  mm[1] = { '停': '手動', '開': '自動' }[mm[1]] || mm[1];   // 代號：停＝手動、開＝自動、停單＝手動名單
   var c = CacheService.getScriptCache(), m = manualMap_(), now = Date.now(), arg = (mm[2] || '').trim();
   var recent = []; try { recent = JSON.parse(c.get('recent_chat') || '[]'); } catch (e) {}
   var line = function (x, i) { return (i + 1) + '. ' + x.n + '（' + x.s + '）' + (m[x.u] && m[x.u].until > now ? '　🙋 手動到 ' + hhmm_(m[x.u].until) : ''); };
@@ -232,32 +234,32 @@ function manualCmd_(uid, text) {
     return title + '\n' + list.map(line).join('\n');
   };
   var manualList = Object.keys(m).filter(function (k) { return m[k].until > now; }).map(function (k) { return { u: k, n: m[k].n, s: m[k].s }; });
-  if (mm[1] === '名單') return manualList.length ? show('🙋 目前手動聊天（機器人不回）：', manualList) + '\n\n恢復：傳「自動 編號」或「自動 全部」' : '目前沒有客人是手動聊天，機器人都會自動回覆。';
+  if (mm[1] === '名單') return manualList.length ? show('🙋 目前手動聊天（機器人不回）：', manualList) + '\n\n恢復：傳「開 編號」或「開 全部」' : '目前沒有客人是手動聊天，機器人都會自動回覆。';
   if (mm[1] === '自動' && arg === '全部') {
     var n0 = manualList.length; saveManual_({});
     return '✅ 已恢復全部客人的自動回覆' + (n0 ? '（' + n0 + ' 位）' : '') + '。';
   }
   if (!arg) {
-    if (mm[1] === '自動') return manualList.length ? show('要恢復哪一位？傳「自動 編號」：', manualList) : '目前沒有客人是手動聊天。';
-    if (!recent.length) return '最近 6 小時還沒有客人傳訊息 🤔\n客人傳過訊息之後，再傳「手動 客人名字」。';
-    return show('最近傳訊的客人（新的在上面）：', recent.slice(0, 10)) + '\n\n要接手：傳「手動 編號」或「手動 客人名字」\n機器人會 ' + MANUAL_HOURS + ' 小時不回這位客人。';
+    if (mm[1] === '自動') return manualList.length ? show('要恢復哪一位？傳「開 編號」：', manualList) : '目前沒有客人是手動聊天。';
+    if (!recent.length) return '最近 6 小時還沒有客人傳訊息 🤔\n客人傳過訊息之後，再傳「停 客人名字」。';
+    return show('最近傳訊的客人（新的在上面）：', recent.slice(0, 10)) + '\n\n要接手：傳「停 編號」或「停 客人名字」\n機器人會 ' + MANUAL_HOURS + ' 小時不回這位客人。';
   }
   var cands;
   if (/^\d{1,2}$/.test(arg)) {
     var picks = []; try { picks = JSON.parse(c.get(pickKey) || '[]'); } catch (e) {}
     var p = picks[Number(arg) - 1];
-    if (!p) return '編號 ' + arg + ' 找不到（編號 10 分鐘內有效），請先傳「' + mm[1] + '」看名單。';
+    if (!p) return '編號 ' + arg + ' 找不到（編號 10 分鐘內有效），請先傳「' + (mm[1] === '手動' ? '停' : '開') + '」看名單。';
     cands = [p];
   } else {
     var key = arg.replace(/\s+/g, '').toLowerCase(), pool = mm[1] === '手動' ? recent : manualList;
     cands = pool.filter(function (x) { return String(x.n).replace(/\s+/g, '').toLowerCase().indexOf(key) >= 0; });
-    if (!cands.length) return mm[1] === '手動' ? '最近 6 小時傳訊的客人裡找不到「' + arg + '」🤔\n傳「手動」看名單。' : '手動名單裡沒有「' + arg + '」。傳「手動名單」看看。';
-    if (cands.length > 1) return show('有 ' + cands.length + ' 位符合，請傳「' + mm[1] + ' 編號」：', cands.slice(0, 10));
+    if (!cands.length) return mm[1] === '手動' ? '最近 6 小時傳訊的客人裡找不到「' + arg + '」🤔\n傳「停」看名單。' : '手動名單裡沒有「' + arg + '」。傳「停單」看看。';
+    if (cands.length > 1) return show('有 ' + cands.length + ' 位符合，請傳「' + (mm[1] === '手動' ? '停' : '開') + ' 編號」：', cands.slice(0, 10));
   }
   var x = cands[0];
   if (mm[1] === '手動') {
     m[x.u] = { n: x.n, s: x.s, until: now + MANUAL_HOURS * 3600000 }; saveManual_(m);
-    return '🙋 已改成手動聊天：' + x.n + '（' + x.s + '）\n到 ' + hhmm_(m[x.u].until) + ' 前機器人不會自動回這位客人。\n聊完要恢復：傳「自動 ' + x.n + '」';
+    return '🙋 已改成手動聊天：' + x.n + '（' + x.s + '）\n到 ' + hhmm_(m[x.u].until) + ' 前機器人不會自動回這位客人。\n聊完要恢復：傳「開 ' + x.n + '」';
   }
   delete m[x.u]; saveManual_(m);
   return '✅ 已恢復自動回覆：' + x.n + '（' + x.s + '）';
