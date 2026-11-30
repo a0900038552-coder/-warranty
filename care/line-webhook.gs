@@ -1509,8 +1509,10 @@ function staffAction_(req) {
     method: 'post', contentType: 'application/json', muteHttpExceptions: true,
     payload: JSON.stringify({ idToken: req.idToken || '' }) });
   if (who.getResponseCode() !== 200) return { ok: false, error: '登入已失效，請重新登入' };
-  var staff = (JSON.parse(who.getContentText()).users || [{}])[0].email || '';
-  if (!staff || staff === BOT_EMAIL) return { ok: false, error: '沒有權限' };
+  var staff = String((JSON.parse(who.getContentText()).users || [{}])[0].email || '').toLowerCase();
+  if (ALLOWED_EMAILS.indexOf(staff) < 0 || staff === BOT_EMAIL) return { ok: false, error: '沒有權限' };   // 只有員工名單上的帳號（Firebase 關不掉自行註冊）
+  req.id = String(req.id || '').replace(/[^\w-]/g, '');   // 預約 ID 只留英數，避免拼出別的資料路徑
+  if (!req.id) return { ok: false, error: '找不到這筆預約' };
 
   var b = getDoc_('bookings/' + req.id);
   if (!b) return { ok: false, error: '找不到這筆預約' };
