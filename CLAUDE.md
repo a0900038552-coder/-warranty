@@ -34,7 +34,7 @@
 | `photos.html` | 公開的中古機照片頁（LINE 卡片「看全部照片」開這頁；只顯示網址帶的雲端硬碟照片，不讀資料庫） | — |
 | `watch.html` | ⚠️ 注意客人：經常預約不來、保留逾期未取等紀錄（手動記＋預約「未到」自動記）；別的頁面輸入電話會跳 ⚠️ | `watchlist` |
 | `notes.html` | 退貨／待辦：廠商購物金、兩店調貨欠條、待辦 | `credit`、`todos`、`transfers` |
-| `line-webhook.gs` | GAS 後端：LINE webhook、CARE+ 綁定、預約、自動回覆（讀 Google 試算表）、報價機器人、比價爬蟲、每月備份 | 見 `docs/line-webhook.md` |
+| `line-webhook.gs` | GAS 後端：LINE webhook、CARE+ 綁定、預約、自動回覆（讀 Google 試算表；店員私訊機器人「手動 名字」可讓機器人暫停回某位客人）、報價機器人、比價爬蟲、每月備份 | 見 `docs/line-webhook.md` |
 | `rules.js` | **保固規則唯一來源**（分類、天數、退修）— 保固系統和每日登打共用 | — |
 | `transfer.js` | 解析「楠梓店調貨：xx」「還貨」並配對銷帳 | — |
 | `credit.js` | 購物金入帳：決定「支出:廠商購物金入帳 X」要歸檔哪些退貨／使用紀錄（湊剛好 X，沒用完的留著） | — |
@@ -76,5 +76,6 @@
 - 每日登打欄位、毛利、分潤 → `care/ledger.html`（`FIELDS`、`SPLIT`、`save()`、`syncWarranty()`）
 - LINE 回覆、預約、CARE+ 綁定 → `care/line-webhook.gs`（`handleEvent_`、`bindCare_`、`handleBooking_`）
 - 電話預約（網頁新增／私訊機器人）解析錯 → `line-webhook.gs` 的 `parsePhoneBooking_`、`createPhoneBooking_`；網頁表單在 `care/index.html` 的 `pbAdd`
+- 按了手動聊天機器人還在回 → `line-webhook.gs` 的 `manualCmd_`、`isManual_`（LINE 後台的手動聊天 webhook 收不到，要私訊機器人「手動 名字」）
 - 報價機器人解析錯 → `line-webhook.gs` 的 `parseQuoteLines_`、`lookupQuotes_`（`quotes.html` 也有一份 `parseQuoteLines_`，兩邊要一起改）
 - 比價網站爬不到 → `line-webhook.gs` 的 `WEB_SOURCES`、`refreshWebPrices`

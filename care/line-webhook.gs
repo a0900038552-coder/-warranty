@@ -168,12 +168,15 @@ function handleEvent_(ev, store, token) {
     if (acc) { acceptProposal_(ev, store, token, userId, acc[1]); return; }
     if (/^(配件|配件好康|看配件|配件型錄|配件優惠|配件專區)$/.test(raw.trim())) { reply_(ev.replyToken, token, accessoryCarousel_(storeKey_(store))); return; }
     if (/^我有興趣[:：]/.test(raw.trim())) { usedInterest_(ev, store, token, raw.trim()); return; }
-    if (isUsedShopIntent_(raw)) { reply_(ev.replyToken, token, usedShowcase_(store)); autoLog_(store.branch, raw.replace(/\s+/g, ''), '中古機現貨', ''); return; }
+    try { rememberChat_(userId, store, token); } catch (e) { console.error(e); }   // 記下最近傳訊的客人（給「手動 名字」用）
+    var manual = isManual_(userId);   // 店員已接手（私訊機器人「手動 名字」）→ 下面猜意思的自動回覆都不回
+    if (!manual && isUsedShopIntent_(raw)) { reply_(ev.replyToken, token, usedShowcase_(store)); autoLog_(store.branch, raw.replace(/\s+/g, ''), '中古機現貨', ''); return; }
     var text = raw.replace(/[\s\-－]/g, '');
     // 只有「單獨一支手機號碼」或「CARE+ 手機號碼」才登錄；
     // 預約、詢問等夾帶電話的訊息（例：王先生0912345678明天換電池）不觸發
     var m = text.match(/^(?:CARE\+?|保固登錄|登錄)?(09\d{8})$/i);
     var isCare = /CARE/i.test(text) || /^(保固|延保|保固條款|延長保固)$/.test(text);
+    if (!m && manual) { console.log('手動聊天中，不自動回覆 ' + store.branch + '：' + text.slice(0, 40)); return; }
     if (!m && !isCare && isBookingIntent_(text)) { autoLog_(store.branch, text, '預約判讀', ''); bookingIntent_(ev, store, token, raw); return; }
     if (!m) {
       if (isCare) reply_(ev.replyToken, token, [{ type: 'text', text: CARE_INTRO }, termsImage_(store)]);
@@ -182,6 +185,82 @@ function handleEvent_(ev, store, token) {
     }
     bindCare_(ev, store, token, userId, m[1]);
   }
+}
+
+/* ───────── 手動聊天（店員接手，機器人先不回）─────────
+ * LINE 官方帳號後台按「手動聊天」只會關掉 LINE 自己的自動回應，webhook 收不到這個狀態，所以這支程式還是照樣回。
+ * 做法：老闆／店員私訊復原者Ai機器人：
+ *   「手動」          → 列出最近傳訊的客人（附編號）
+ *   「手動 王小明」／「手動 3」 → 這位客人 MANUAL_HOURS 小時內，機器人不回關鍵字、預約判讀、中古機現貨、保固說明
+ *   「自動 王小明」／「自動 全部」 → 恢復自動回覆；「手動名單」→ 看目前誰是手動
+ * 客人自己按的按鈕（LIFF 預約、訂單、我有興趣、配件、綁定電話）照常處理。
+ * 狀態存指令碼屬性 MANUAL_CHAT = { userId: { n: 名字, s: 分店, until: 毫秒 } }（不讀資料庫）；
+ * 最近傳訊的客人存快取 recent_chat（6 小時、最多 80 人），客人名字快取 nm_<userId>（6 小時）。
+ */
+var MANUAL_HOURS = 12;
+function manualMap_() { try { return JSON.parse(PropertiesService.getScriptProperties().getProperty('MANUAL_CHAT') || '{}'); } catch (e) { return {}; } }
+function saveManual_(m) {
+  var now = Date.now();
+  Object.keys(m).forEach(function (k) { if (!(m[k].until > now)) delete m[k]; });   // 過期的順手清掉
+  PropertiesService.getScriptProperties().setProperty('MANUAL_CHAT', JSON.stringify(m));
+}
+function isManual_(userId) { var o = manualMap_()[userId]; return !!o && o.until > Date.now(); }
+function rememberChat_(userId, store, token) {
+  var c = CacheService.getScriptCache(), nk = 'nm_' + userId, name = c.get(nk);
+  if (name === null) { name = lineName_(userId, token) || '（沒有名字）'; c.put(nk, name, 21600); }
+  var lock = LockService.getScriptLock();
+  try { lock.waitLock(3000); } catch (e) {}
+  try {
+    var list = []; try { list = JSON.parse(c.get('recent_chat') || '[]'); } catch (e) {}
+    list = list.filter(function (x) { return x.u !== userId; });
+    list.unshift({ u: userId, n: name, s: store.branch, t: Date.now() });
+    c.put('recent_chat', JSON.stringify(list.slice(0, 80)), 21600);
+  } finally { try { lock.releaseLock(); } catch (e) {} }
+}
+function hhmm_(ms) { return Utilities.formatDate(new Date(ms), 'Asia/Taipei', 'M/d HH:mm'); }
+// 私訊機器人的指令；不是這類指令回傳 null
+function manualCmd_(uid, text) {
+  var t = String(text || '').replace(/\s+/g, ' ').trim(), mm = t.match(/^(手動|自動)(?:\s+(.+))?$/);
+  if (t.replace(/\s+/g, '') === '手動名單') mm = ['', '名單', ''];
+  if (!mm) return null;
+  var c = CacheService.getScriptCache(), m = manualMap_(), now = Date.now(), arg = (mm[2] || '').trim();
+  var recent = []; try { recent = JSON.parse(c.get('recent_chat') || '[]'); } catch (e) {}
+  var line = function (x, i) { return (i + 1) + '. ' + x.n + '（' + x.s + '）' + (m[x.u] && m[x.u].until > now ? '　🙋 手動到 ' + hhmm_(m[x.u].until) : ''); };
+  var pickKey = 'mc_pick_' + uid;
+  var show = function (title, list) {
+    c.put(pickKey, JSON.stringify(list.map(function (x) { return { u: x.u, n: x.n, s: x.s }; })), 600);   // 10 分鐘內可以用編號選
+    return title + '\n' + list.map(line).join('\n');
+  };
+  var manualList = Object.keys(m).filter(function (k) { return m[k].until > now; }).map(function (k) { return { u: k, n: m[k].n, s: m[k].s }; });
+  if (mm[1] === '名單') return manualList.length ? show('🙋 目前手動聊天（機器人不回）：', manualList) + '\n\n恢復：傳「自動 編號」或「自動 全部」' : '目前沒有客人是手動聊天，機器人都會自動回覆。';
+  if (mm[1] === '自動' && arg === '全部') {
+    var n0 = manualList.length; saveManual_({});
+    return '✅ 已恢復全部客人的自動回覆' + (n0 ? '（' + n0 + ' 位）' : '') + '。';
+  }
+  if (!arg) {
+    if (mm[1] === '自動') return manualList.length ? show('要恢復哪一位？傳「自動 編號」：', manualList) : '目前沒有客人是手動聊天。';
+    if (!recent.length) return '最近 6 小時還沒有客人傳訊息 🤔\n客人傳過訊息之後，再傳「手動 客人名字」。';
+    return show('最近傳訊的客人（新的在上面）：', recent.slice(0, 10)) + '\n\n要接手：傳「手動 編號」或「手動 客人名字」\n機器人會 ' + MANUAL_HOURS + ' 小時不回這位客人。';
+  }
+  var cands;
+  if (/^\d{1,2}$/.test(arg)) {
+    var picks = []; try { picks = JSON.parse(c.get(pickKey) || '[]'); } catch (e) {}
+    var p = picks[Number(arg) - 1];
+    if (!p) return '編號 ' + arg + ' 找不到（編號 10 分鐘內有效），請先傳「' + mm[1] + '」看名單。';
+    cands = [p];
+  } else {
+    var key = arg.replace(/\s+/g, '').toLowerCase(), pool = mm[1] === '手動' ? recent : manualList;
+    cands = pool.filter(function (x) { return String(x.n).replace(/\s+/g, '').toLowerCase().indexOf(key) >= 0; });
+    if (!cands.length) return mm[1] === '手動' ? '最近 6 小時傳訊的客人裡找不到「' + arg + '」🤔\n傳「手動」看名單。' : '手動名單裡沒有「' + arg + '」。傳「手動名單」看看。';
+    if (cands.length > 1) return show('有 ' + cands.length + ' 位符合，請傳「' + mm[1] + ' 編號」：', cands.slice(0, 10));
+  }
+  var x = cands[0];
+  if (mm[1] === '手動') {
+    m[x.u] = { n: x.n, s: x.s, until: now + MANUAL_HOURS * 3600000 }; saveManual_(m);
+    return '🙋 已改成手動聊天：' + x.n + '（' + x.s + '）\n到 ' + hhmm_(m[x.u].until) + ' 前機器人不會自動回這位客人。\n聊完要恢復：傳「自動 ' + x.n + '」';
+  }
+  delete m[x.u]; saveManual_(m);
+  return '✅ 已恢復自動回覆：' + x.n + '（' + x.s + '）';
 }
 
 /* ───────── 自動回覆（Google 試算表「復原者 LINE 預約紀錄」的「自動回覆」分頁）─────────
@@ -1833,6 +1912,9 @@ function quoteEvent_(ev, token, props) {
       reply_(ev.replyToken, token, '✅ 已加入店員。之後您在群組回的價格也會記成「我們的報價」。'); return;
     }
     if (uid !== owner && teamIds_(props).indexOf(uid) < 0) return;   // 私訊只處理老闆和已登記的店員
+    // 🙋 手動聊天：「手動 王小明」→ 機器人先不回這位客人；「自動 王小明」恢復（見 manualCmd_）
+    var mcr = manualCmd_(uid, text);
+    if (mcr) { reply_(ev.replyToken, token, mcr); return; }
     // 📞 電話預約：「電話預約 德賢 王先生 0912… iPhone 15 換電池 11/28 15:00」
     var who0 = uid === owner ? 'LINE:老闆' : 'LINE:店員' + uid.slice(-4);
     if (/^\s*(📞\s*)?(電話)?預約/.test(text)) { phoneBookingBot_(ev, token, who0, text); return; }

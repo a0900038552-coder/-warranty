@@ -18,13 +18,14 @@ Google Apps Script，一支程式處理所有 LINE 事件。**改完要手動貼
 - **封鎖／加回好友**：`handleEvent_` 的 unfollow/follow → `line_users.status`
 - **預約**：LIFF 送出的文字 → `isBookingIntent_` / `handleBooking_`（寫 `bookings` ＋試算表）；客人接受改時間 → `acceptProposal_`
 - **📞 電話預約**：老闆／店員私訊復原者Ai機器人「電話預約 德賢 王先生 0912345678 iPhone 15 換電池 11/28 15:00 備註:先報價」→ `parsePhoneBooking_` 解析（也吃 LIFF 那種「姓名：」分行格式；只打「電話預約」回格式說明）→ `createPhoneBooking_`（寫 `bookings`＋試算表、查注意客人）→ 回確認＋「取消這筆」（`取消電話預約 #id` → `cancelPhoneBookingBot_`）。缺分店會給「楠梓店／德賢店」按鈕重送。員工按確認／婉拒／轉店時 `staffAction_` 看到沒有 `lineUserId` 就不推播；改時間用 `type: 'reschedule'`
+- **🙋 手動聊天（店員接手）**：LINE 後台的「手動聊天」webhook 收不到，所以改用指令：老闆／店員私訊復原者Ai機器人「手動」（列最近傳訊的客人）、「手動 王小明」或「手動 編號」→ 這位客人 `MANUAL_HOURS`（12）小時內，`handleEvent_` 不回關鍵字自動回覆、預約判讀、中古機現貨、保固說明；客人按的按鈕、LIFF 預約、訂單、綁定電話照常。「自動 王小明」／「自動 全部」恢復，「手動名單」查看。→ `manualCmd_`、`isManual_`、`rememberChat_`（最近客人存快取 `recent_chat` 6 小時）
 - **報價機器人**：`parseQuoteLines_`（解析「機型 零件 價格」）、`lookupQuotes_`（查價）、`contextQuotes_`（上下文記憶，CacheService）
 - **同業價格**：`WEB_SOURCES`、`refreshWebPrices`（每天 06:00）；傻傻修價目是圖片，價格手動登打在 `SASA_DATA`
 - **圖文選單**：`setupRichMenu`、`createMenu_`
 - **備份／還原**：`backupFirestore`（每月 1 號 03:00）、`restoreBackup_`
 
 ## 指令碼屬性（機密，不寫進程式碼）
-`BOT_PASSWORD`、`NANZI_TOKEN`、`DEXIAN_TOKEN`、`QUOTE_TOKEN`、`QUOTE_KEY`、`QUOTE_OWNER`、`QUOTE_TEAM`、`BOOKING_SHEET_ID`；`WEB_HASH_*` / `WEB_RUN_*` / `WEB_CHECK_*` / `WEB_STALE_*` 是程式自己記的狀態。
+`BOT_PASSWORD`、`NANZI_TOKEN`、`DEXIAN_TOKEN`、`QUOTE_TOKEN`、`QUOTE_KEY`、`QUOTE_OWNER`、`QUOTE_TEAM`、`BOOKING_SHEET_ID`；`MANUAL_CHAT`（手動聊天名單，程式自己記）；`WEB_HASH_*` / `WEB_RUN_*` / `WEB_CHECK_*` / `WEB_STALE_*` 是程式自己記的狀態。
 
 ## 額度原則
 自動回覆一律用 Reply（不扣 LINE 訊息額度）；只有員工主動操作才用 Push。
