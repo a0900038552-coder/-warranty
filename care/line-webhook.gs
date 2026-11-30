@@ -170,20 +170,49 @@ function handleEvent_(ev, store, token) {
     try { rememberChat_(userId, store, token); } catch (e) { console.error(e); }   // 記下最近傳訊的客人（給「手動 名字」用）
     var manual = isManual_(userId);   // 店員已接手（私訊機器人「手動 名字」）→ 下面猜意思的自動回覆都不回
     if (!manual && isUsedShopIntent_(raw)) { reply_(ev.replyToken, token, usedShowcase_(store)); autoLog_(store.branch, raw.replace(/\s+/g, ''), '中古機現貨', ''); return; }
-    var text = raw.replace(/[\s\-－]/g, '');
+    var text = careNorm_(raw);
     // 只有「單獨一支手機號碼」或「CARE+ 手機號碼」才登錄；
     // 預約、詢問等夾帶電話的訊息（例：王先生0912345678明天換電池）不觸發
     var m = text.match(/^(?:CARE\+?|保固登錄|登錄)?(09\d{8})$/i);
     var isCare = /CARE/i.test(text) || /^(保固|延保|保固條款|延長保固)$/.test(text);
+    // 剛按過 CARE+ 按鈕（15 分鐘內）→ 這次傳的電話一律當 CARE+ 登錄，不交給關鍵字／預約判讀亂回
+    if (!m && !isCare && careWaiting_(userId)) {
+      var cm = careWaitPhone_(text);
+      if (cm) { m = [cm, cm]; }
+      else if (/^[\d+()]{6,}$/.test(text)) { reply_(ev.replyToken, token, '請輸入維修時留的 10 碼手機號碼（例：0912345678），就能啟用 CARE+ 延長保固 🙏'); return; }
+    }
+    if (m) careWait_(userId, false);
     if (!m && manual) { console.log('手動聊天中，不自動回覆 ' + store.branch + '：' + text.slice(0, 40)); return; }
     if (!m && !isCare && isBookingIntent_(text)) { autoLog_(store.branch, text, '預約判讀', ''); bookingIntent_(ev, store, token, raw); return; }
     if (!m) {
-      if (isCare) reply_(ev.replyToken, token, [{ type: 'text', text: CARE_INTRO }, termsImage_(store)]);
+      if (isCare) { careWait_(userId, true); reply_(ev.replyToken, token, [{ type: 'text', text: CARE_INTRO }, termsImage_(store)]); }
       else autoReply_(ev, store, token, raw);   // Google 試算表「自動回覆」分頁有對到關鍵字就回；沒對到就不回（留給店員／後台關鍵字）
       return;
     }
     bindCare_(ev, store, token, userId, m[1]);
   }
+}
+
+/* ───────── CARE+ 登錄：等客人輸入電話 ─────────
+ * 客人按圖文選單「CARE+延保」→ 機器人回說明，並記住「這位客人正在登錄」15 分鐘（快取 care_wait_<userId>，不讀資料庫）。
+ * 這段時間客人傳的訊息裡只要有一支手機號碼（例：0912-345-678、我的電話0912345678、+886912345678、全形數字）
+ * → 直接登錄 CARE+，不會再被關鍵字自動回覆或預約判讀接走。
+ */
+var CARE_WAIT_SEC = 900;
+function careWait_(userId, on) {
+  var c = CacheService.getScriptCache(), k = 'care_wait_' + userId;
+  if (on) c.put(k, '1', CARE_WAIT_SEC); else c.remove(k);
+}
+function careWaiting_(userId) { return CacheService.getScriptCache().get('care_wait_' + userId) === '1'; }
+// 全形數字轉半形、+886 改 0、拿掉空白與 - ( )
+function careNorm_(raw) {
+  return String(raw || '').replace(/[０-９]/g, function (d) { return String.fromCharCode(d.charCodeAt(0) - 0xFEE0); })
+    .replace(/[\s\-－()（）]/g, '').replace(/\+?886(?=9\d{8})/, '0');
+}
+// 訊息裡剛好有一支手機號碼才算（兩支以上不猜）
+function careWaitPhone_(text) {
+  var all = String(text).match(/09\d{8}(?!\d)/g) || [];
+  return all.length === 1 && !/\d09\d{8}/.test(text) ? all[0] : '';
 }
 
 /* ───────── 手動聊天（店員接手，機器人先不回）─────────

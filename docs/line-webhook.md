@@ -28,6 +28,8 @@ Google Apps Script，一支程式處理所有 LINE 事件。**改完要手動貼
 
 ## 主要功能 → 函式
 - **CARE+ 綁定**：客人傳電話／「CARE+ 09…」→ `bindCare_`（寫 `care_bindings`、`line_users`）
+  - 客人按「CARE+延保」後 15 分鐘內（快取 `care_wait_<userId>`），訊息裡只要有一支手機號碼（0912-345-678、我的電話0912…、+886…、全形數字都可）就直接登錄；只打數字但不是手機號碼 → 提醒輸入 10 碼手機。
+  - ⚠️ 兩店 LINE webhook 其實先進 **Cloudflare Worker**（`grandmasterfix-line-bot`、`-dexian`，Gemini 小幫手），由它轉給這支 GAS。LINE 每則訊息只能回一次，Worker 的 Gemini 先回的話，這裡的 CARE+ 回覆會失敗、也不會寫資料庫。Worker 的程式不在 repo，要在 Cloudflare 主控台改。
 - **封鎖／加回好友**：`handleEvent_` 的 unfollow/follow → `line_users.status`
 - **預約**：LIFF 送出的文字 → `isBookingIntent_` / `handleBooking_`（寫 `bookings` ＋試算表）；客人接受改時間 → `acceptProposal_`
 - **📞 電話預約**：老闆／店員私訊復原者Ai機器人「電話預約 德賢 王先生 0912345678 iPhone 15 換電池 11/28 15:00 備註:先報價」→ `parsePhoneBooking_` 解析（也吃 LIFF 那種「姓名：」分行格式；只打「電話預約」回格式說明）→ `createPhoneBooking_`（寫 `bookings`＋試算表、查注意客人）→ 回確認＋「取消這筆」（`取消電話預約 #id` → `cancelPhoneBookingBot_`）。缺分店會給「楠梓店／德賢店」按鈕重送。員工按確認／婉拒／轉店時 `staffAction_` 看到沒有 `lineUserId` 就不推播；改時間用 `type: 'reschedule'`

@@ -12,7 +12,7 @@
 - 前端：單一 HTML 檔（樣式、程式都寫在同一個檔案裡）＋ `care/` 底下幾個共用的 ES module
 - 資料庫：Firebase Firestore ＋ Firebase Auth（Email 密碼登入），**只用免費 Spark 方案**（每天 5 萬次讀取上限 → 能省讀取就省，見 `care/cache.js`）
 - 後端：Google Apps Script（`care/line-webhook.gs`，要手動貼到 GAS 再部署，不會因為 push 而更新）
-- 外部：LINE Messaging API（兩店官方帳號＋復原者Ai機器人）、LINE LIFF（預約表單）、SheetJS（Excel 匯入匯出）、html2canvas（報表存成圖）
+- 外部：LINE Messaging API（兩店官方帳號＋復原者Ai機器人；**兩店 webhook 先進 Cloudflare Worker 的 Gemini 小幫手再轉給 GAS**，見 `docs/line-webhook.md`）、LINE LIFF（預約表單）、SheetJS（Excel 匯入匯出）、html2canvas（報表存成圖）
 
 ## 三個 Firebase 專案（不要搞混）
 | 專案 ID | 給誰用 | 用到的頁面 |
