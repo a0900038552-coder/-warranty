@@ -11,7 +11,20 @@ Google Apps Script，一支程式處理所有 LINE 事件。**改完要手動貼
 | `POST ?action=phoneBooking` | `phoneBookingWeb_` | 保固系統「📞 新增電話預約」→ 建 `bookings`（source=phone，已確認，不傳 LINE） |
 | `POST ?action=login` | `loginAlert_` | `guard.js` 登入回報，新裝置通知老闆 |
 | `POST ?action=refundNotice` | `refundNotice_` | 保固系統退修卡片按「LINE 通知客人」→ 用該店官方帳號 Push 保固終止通知給有綁定的客人；寫 `records.notifiedAt` |
+| `POST ?action=usedPhoto` | `usedPhoto_` | 庫存頁／配件頁上傳、刪除照片（雲端硬碟） |
+| `POST ?action=resv` | `resvAction_` | 庫存頁處理保留（收到訂金／取消／已取機）→ 通知客人 |
+| `POST ?action=orderSubmit` | `orderSubmit_` | `booking/order.html` 送出預約看機 → 建 `reservations`（加鎖，同一台不會被兩人同時訂走） |
 | `GET ?action=blocks&store=` | `blocksFor_` | LIFF 預約表單讀不開放時段 |
+| `GET ?action=orderGet&t=` | `orderGet_` | 訂單頁資料（商品、驗機表、IMEI 只顯示末 4 碼） |
+| `GET ?action=orderView&k=` | `orderView_` | 查看訂單／PDF |
+| `GET ?action=ics&k=` | `visitIcs_` | 預約看機的行事曆檔 |
+| `GET ?action=showcase` | `showcasePublic_` | 官網公開清單（中古機＋配件，5 分鐘快取） |
+| `GET ?action=basicIds` | `basicId_` | 兩店 LINE 基本 ID |
+| `GET ?action=autoReplyTest&store=&q=` | — | 測試某句話會不會觸發自動回覆（不傳訊息） |
+
+員工用的 POST 都帶 Firebase `idToken`，GAS 驗證後要在 `ALLOWED_EMAILS` 名單上才放行。
+兩店 webhook 若設了指令碼屬性 `STORE_KEY`，網址要帶 `&k=<STORE_KEY>`（`setupStoreKey` 產生；先改 LINE 後台網址，再設屬性）。
+一次性設定 `setupAutoReply`、`setupDeposit`、`setupResvReminder`、`setupVisitReminder`、`addTransferReply` **不開放網址呼叫**，要在 Apps Script 編輯器選函式 →「執行」。
 
 ## 主要功能 → 函式
 - **CARE+ 綁定**：客人傳電話／「CARE+ 09…」→ `bindCare_`（寫 `care_bindings`、`line_users`）
@@ -25,7 +38,7 @@ Google Apps Script，一支程式處理所有 LINE 事件。**改完要手動貼
 - **備份／還原**：`backupFirestore`（每月 1 號 03:00）、`restoreBackup_`
 
 ## 指令碼屬性（機密，不寫進程式碼）
-`BOT_PASSWORD`、`NANZI_TOKEN`、`DEXIAN_TOKEN`、`QUOTE_TOKEN`、`QUOTE_KEY`、`QUOTE_OWNER`、`QUOTE_TEAM`、`BOOKING_SHEET_ID`；`MANUAL_CHAT`（手動聊天名單，程式自己記）；`WEB_HASH_*` / `WEB_RUN_*` / `WEB_CHECK_*` / `WEB_STALE_*` 是程式自己記的狀態。
+`BOT_PASSWORD`、`NANZI_TOKEN`、`DEXIAN_TOKEN`、`QUOTE_TOKEN`、`QUOTE_KEY`、`STORE_KEY`（兩店 webhook 暗號）、`TEAM_CODE`（店員加入暗號「我是店員XXXX」，老闆私訊機器人「店員暗號」可查）、`QUOTE_OWNER`、`QUOTE_TEAM`、`BOOKING_SHEET_ID`；`MANUAL_CHAT`（手動聊天名單，程式自己記）；`WEB_HASH_*` / `WEB_RUN_*` / `WEB_CHECK_*` / `WEB_STALE_*` 是程式自己記的狀態。
 
 ## 額度原則
 自動回覆一律用 Reply（不扣 LINE 訊息額度）；只有員工主動操作才用 Push。
@@ -54,21 +67,21 @@ Google Apps Script，一支程式處理所有 LINE 事件。**改完要手動貼
 - 匯款：顯示試算表「付款設定」的帳號 → 客人回 5 碼數字（暫存 `dep_<userId>` 6 小時）→ 建立 `reservations`（pending）。LINE Pay：傳收款碼圖 → 客人按「我已付款」→ 建立 pending。
 - 建立後通知老闆（報價機器人私訊），並跳出試算表「訂金禮包」的選項（postback `act=bdl`）。
 - 店員在庫存頁按「✅ 收到訂金」→ `?action=resv` op=paid → 保留 `HOLD_DAYS`(3) 天並 Push 通知客人（用客人原本那間官方帳號，會用到每月訊息額度）。
-- 試算表分頁第一次建立：開 `<exec>?action=depositSetup`。帳號、收款碼都放試算表，不寫進程式（repo 公開）。
+- 試算表分頁第一次建立：在 Apps Script 編輯器執行 `setupDeposit`。帳號、收款碼都放試算表，不寫進程式（repo 公開）。
 - 訂金規則（`DEP_RULES`，付款前顯示）：驗機不符全退；對帳前取消全退；對帳後客人個人因素或逾期 → 扣禮包原價（試算表「訂金禮包」第 5 欄）後退餘額。店員在庫存頁取消時選原因，系統算應退金額並可 LINE 通知。
-- 到期前一天提醒：`resvReminder`（每天 12:00，觸發條件用 `<exec>?action=resvReminderSetup` 建立），只推給 LINE 客人，推過標 `reminded`。
+- 到期前一天提醒：`resvReminder`（每天 12:00，觸發條件在編輯器執行 `setupResvReminder` 建立），只推給 LINE 客人，推過標 `reminded`。
 
 ## 線上訂單（`orderStart_`、`orderGet_`、`orderSubmit_`、`orderView_`、`orderPayInfo_`、`orderReport_`）
 - 現貨卡片「💰 我要保留」（`act=dep`）→ 有填付款設定時回「📝 填寫訂單」連結：`booking/order.html?t=<token>`（token 暫存 6 小時，綁 LINE 帳號）。
-- 訂單頁 `?action=orderGet&t=`：商品、檢測報告（`used_stock.check`）、IMEI 奇數位顯示偶數位 *、禮包、付款方式、對帳期限。送出 `?action=orderSubmit`（姓名、手機、禮包、付款方式、同意）→ 建立 `reservations`（pending、reported=false、orderNo、viewKey）並通知老闆。
+- 訂單頁 `?action=orderGet&t=`：商品、檢測報告（`used_stock.check`）、IMEI 只顯示末 4 碼、禮包、付款方式、對帳期限。送出 `?action=orderSubmit`（姓名、手機、禮包、付款方式、同意）→ 建立 `reservations`（pending、reported=false、orderNo、viewKey）並通知老闆。
 - 完成頁顯示付款資訊＋「回到 LINE 回報付款」（`line.me/R/oaMessage/<basicId>/?訂單 Uxxxxxxx`；basicId 由 `/v2/bot/info` 取得並存指令碼屬性）。
 - 客人在 LINE 傳「訂單 Uxxxxxxx」→ 回付款資訊（免費回覆）→ 匯款回 5 碼／LINE Pay 按「我已付款」（`act=opaid`）→ reported=true、通知老闆。
 - 查看／下載 PDF：`booking/order.html?k=<viewKey>`（`?action=orderView`，電話、末五碼部分遮蔽），用瀏覽器列印存 PDF。
 
 ## 訂金禮包分頁格式（`bundles_`）
 A 啟用｜B 名稱｜C 內容說明｜D 加購價（留空＝品項原價合計 ×0.9 無條件捨去到十位；0＝免費）｜E 品項明細（「硬博士保護貼 990、防摔殼 790」，合計＝原價＝取消時扣除金額）｜F 圖片網址（雲端硬碟分享連結自動轉 lh3）。訂單頁顯示「A ＋ B ＝ 原價，加購 9 折優惠 ＝ 價格」。
-- `?action=depositSetup`：重寫禮包表頭、付款設定空白的 LINE Pay 欄填 `care/pay/linepay-qr.jpg`。
-- `?action=autoReplyTransfer`：自動回覆加「資料轉移（換新機）」列（插在資料救援前，並從資料救援拿掉轉移類關鍵字）。
+- `setupDeposit`（編輯器執行）：重寫禮包表頭、付款設定空白的 LINE Pay 欄填 `care/pay/linepay-qr.jpg`。
+- `addTransferReply`（編輯器執行）：自動回覆加「資料轉移（換新機）」列（插在資料救援前，並從資料救援拿掉轉移類關鍵字）。
 - `?action=basicIds`：兩店官方帳號基本 ID（IG／FB 用的 `line.me/R/oaMessage/<id>/?看中古機現貨` 連結）。
 
 ## 報價機器人群組開關（`quoteGroups_`、`quoteGroupCmd_`）

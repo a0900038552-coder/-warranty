@@ -68,6 +68,8 @@ function doPost(e) {
     if (p.store === 'quote') { handleQuoteWebhook_(p, JSON.parse(e.postData.contents || '{}')); return ok_(); }
     var store = STORES[p.store];
     if (!store) return ok_();
+    var skey = PropertiesService.getScriptProperties().getProperty('STORE_KEY');   // 兩店 webhook 網址暗號（見 setupStoreKey）；設了就一定要對
+    if (skey && p.k !== skey) return ok_();
     var token = prop_(store.tokenProp);
     var body = JSON.parse(e.postData.contents || '{}');
     (body.events || []).forEach(function (ev) {
@@ -82,16 +84,13 @@ function doPost(e) {
 function doGet(e) {
   var p = (e && e.parameter) || {};
   if (p.action === 'blocks' && STORES[p.store]) return json_({ blocks: blocksFor_(STORES[p.store].branch) });
-  if (p.action === 'autoReplySetup') return json_({ url: setupAutoReply() });
-  if (p.action === 'depositSetup') return json_({ url: setupDeposit() });
-  if (p.action === 'resvReminderSetup') return json_(setupResvReminder());
+  // 一次性設定（setupAutoReply、setupDeposit、setupResvReminder、setupVisitReminder、addTransferReply）
+  // 不開放網址呼叫（任何人都打得到）：請在 Apps Script 編輯器選函式 → 執行
   if (p.action === 'orderGet') return json_(orderGet_(String(p.t || '')));
   if (p.action === 'basicIds') return json_({ nanzi: basicId_('nanzi'), dexian: basicId_('dexian') });
-  if (p.action === 'autoReplyTransfer') return json_(addTransferReply_());
   if (p.action === 'orderView') return json_(orderView_(String(p.k || '')));
   if (p.action === 'ics') return visitIcs_(String(p.k || ''));
   if (p.action === 'showcase') return ContentService.createTextOutput(showcasePublic_()).setMimeType(ContentService.MimeType.JSON);
-  if (p.action === 'visitReminderSetup') return json_(setupVisitReminder());
   if (p.action === 'autoReplyTest') {   // 測試：這句話在某間店會不會觸發自動回覆（不會真的傳訊息）
     var st = STORES[p.store] || STORES.nanzi, rows = autoReplyRows_(), q = String(p.q || '').replace(/\s+/g, '').toLowerCase(), hit = -1;
     for (var i = 0; i < rows.length; i++) { var r = rows[i]; if ((r.branch === '全部' || r.branch === st.branch) && r.keys.some(function (k) { return q.indexOf(k) >= 0; })) { hit = i; break; } }
@@ -361,6 +360,7 @@ var TRANSFER_TEXT_ = '您好～換新手機想把舊手機的資料搬過去，�
   '🔸 轉移時間依資料量而定，資料多的話會需要比較久。\n\n' +
   '如果舊手機已經壞了、不開機，處理方式不一樣，請改問「資料救援」喔。\n\n' +
   '歡迎告訴我們兩支手機的型號，我們幫您安排時間 😊';
+function addTransferReply() { return addTransferReply_(); }   // 編輯器執行用
 function addTransferReply_() {
   var sh = SpreadsheetApp.openById(PropertiesService.getScriptProperties().getProperty('BOOKING_SHEET_ID')).getSheetByName(AUTO_SHEET);
   var vals = sh.getRange(2, 1, Math.max(1, sh.getLastRow() - 1), 5).getValues();
@@ -1113,7 +1113,7 @@ function depositFinish_(ev, store, token, userId, last5) {
  */
 var ORDER_URL = 'https://a0900038552-coder.github.io/-warranty/booking/order.html';
 var SHOP_INFO = { '楠梓店': { addr: '高雄市楠梓區楠梓路10號', tel: '0900-038-552' }, '德賢店': { addr: '高雄市楠梓區德賢路258號', tel: '0971-626-883' } };
-function maskImei_(s) { return String(s || '').replace(/\D/g, '').split('').map(function (c, i) { return i % 2 === 0 ? c : '*'; }).join(''); }
+function maskImei_(s) { return String(s || '').replace(/\D/g, '').replace(/\d(?=\d{4})/g, '*'); }   // 只顯示末 4 碼（隔位遮會被推回整支 IMEI）
 function basicId_(k) {
   var props = PropertiesService.getScriptProperties(), v = props.getProperty('BASIC_ID_' + k);
   if (v) return v;
@@ -1278,6 +1278,12 @@ function orderSubmit_(req) {
   if (!name) return { ok: false, error: '請填寫姓名' };
   if (!/^09\d{8}$/.test(phone)) return { ok: false, error: '請填寫正確的手機號碼（09 開頭 10 碼）' };
   var o = orderItem_(d.id); if (!o) return { ok: false, error: '不好意思，這台剛剛已經賣出或下架了' };
+  var lock = LockService.getScriptLock();   // 兩位客人同時送出同一台：一次只處理一筆，避免都成功
+  try { lock.waitLock(15000); } catch (e) { return { ok: false, error: '現在送出的人比較多，請再按一次送出' }; }
+  try { return orderSubmitLocked_(req, c, t, d, name, phone, o); } finally { try { lock.releaseLock(); } catch (e) {} }
+}
+function orderSubmitLocked_(req, c, t, d, name, phone, o) {
+  if (!c.get('ord_' + t)) return { ok: false, error: '這個訂單已經送出過了，請到 LINE 查看預約通知' };
   var act = activeResv_();
   if (act.some(function (r) { return r.usedId === d.id; })) return { ok: false, error: '不好意思，這台剛剛已經被其他客人保留了' };
   if (act.filter(function (r) { return r.userId === d.userId; }).length >= MAX_VISITS) return { ok: false, error: '您已經預約了 ' + MAX_VISITS + ' 台，看完機再預約其他的喔 🙏' };
@@ -1322,7 +1328,7 @@ function orderView_(k) {
     name: r.name, phone: String(r.phone || '').replace(/^(\d{4})\d{3}/, '$1***'), bundle: r.bundle, bundleDesc: r.bundleDesc, bundleAdd: r.bundleAdd, bundleValue: r.bundleValue,
     visit: r.method === 'visit' ? visitLabel_(r.holdUntil, r.visitTime) : '', gcal: r.method === 'visit' ? visitGcal_(r) : '', ics: r.method === 'visit' ? WEBHOOK_EXEC + '?action=ics&k=' + k : '',
     accItems: r.accItems || '', accSum: r.accSum || 0, accOff: r.accOff || 0, accPay: r.accPay || 0,
-    imei: r.imeiMasked || '', status: ST[r.status] || r.status, holdUntil: r.holdUntil || '', confirmBy: r.confirmBy ? deadlineLabel_(r.confirmBy) : '', agreedAt: r.agreedAt || r.createdAt },
+    imei: String(r.imeiMasked || '').replace(/.(?=.{4})/g, '*'), status: ST[r.status] || r.status, holdUntil: r.holdUntil || '', confirmBy: r.confirmBy ? deadlineLabel_(r.confirmBy) : '', agreedAt: r.agreedAt || r.createdAt },
     check: chk, holdDays: HOLD_DAYS, shop: SHOP_INFO[r.branch] || {} };
 }
 function orderPayInfo_(ev, store, token, userId, orderNo) {
@@ -1859,6 +1865,21 @@ function setupQuoteHelper() {
   if (!key) { key = Utilities.getUuid().replace(/-/g, '').slice(0, 20); props.setProperty('QUOTE_KEY', key); }
   console.log('報價小幫手 Webhook 網址：' + WEBHOOK_EXEC + '?store=quote&k=' + key);
 }
+// 店員加入暗號：獨立的 10 碼亂數（指令碼屬性 TEAM_CODE），不再用 webhook 暗號的末 4 碼
+function teamCode_(props) {
+  var c = props.getProperty('TEAM_CODE');
+  if (!c) { c = Utilities.getUuid().replace(/-/g, '').slice(0, 10).toUpperCase(); props.setProperty('TEAM_CODE', c); }
+  return c;
+}
+// 兩店 webhook 網址暗號：在編輯器執行一次 → 記錄裡會印出兩店要填到 LINE 後台的新網址。
+// 先把兩店 LINE 後台的 Webhook 網址換成新網址，再到指令碼屬性新增 STORE_KEY＝印出來的暗號（順序不能反，不然會漏訊息）。
+function setupStoreKey() {
+  var props = PropertiesService.getScriptProperties();
+  var key = props.getProperty('STORE_KEY') || props.getProperty('STORE_KEY_NEXT');
+  if (!key) { key = Utilities.getUuid().replace(/-/g, '').slice(0, 20); props.setProperty('STORE_KEY_NEXT', key); }
+  console.log('暗號：' + key + '\n楠梓店：' + WEBHOOK_EXEC + '?store=nanzi&k=' + key + '\n德賢店：' + WEBHOOK_EXEC + '?store=dexian&k=' + key);
+  return key;
+}
 function handleQuoteWebhook_(p, body) {
   var props = PropertiesService.getScriptProperties();
   var key = props.getProperty('QUOTE_KEY');
@@ -1905,12 +1926,13 @@ function quoteEvent_(ev, token, props) {
   var owner = props.getProperty('QUOTE_OWNER') || '';
   if (src.type === 'user') {
     if (text === '我是老闆') {
-      if (!owner) { props.setProperty('QUOTE_OWNER', uid); reply_(ev.replyToken, token, '✅ 已設定您為老闆。\n之後您在群組報的價會記成「我的報價」，對象預設是群組名稱；同行報的價記成「同行報價」。\n\n要指定對象可以寫：13 pro 感應排線 3000（大昌）或 @大昌 13 pro 感應排線 3000\n\n也可以直接私訊我報價，我會回覆記錄結果。\n\n店員要加入：請店員私訊我「我是店員' + (props.getProperty('QUOTE_KEY') || '').slice(-4) + '」'); }
+      if (!owner) { props.setProperty('QUOTE_OWNER', uid); reply_(ev.replyToken, token, '✅ 已設定您為老闆。\n之後您在群組報的價會記成「我的報價」，對象預設是群組名稱；同行報的價記成「同行報價」。\n\n要指定對象可以寫：13 pro 感應排線 3000（大昌）或 @大昌 13 pro 感應排線 3000\n\n也可以直接私訊我報價，我會回覆記錄結果。\n\n店員要加入：請店員私訊我「我是店員' + teamCode_(props) + '」（之後忘了可以私訊我「店員暗號」）'); }
       else if (owner === uid) reply_(ev.replyToken, token, '您已經是老闆囉 👍');
       return;
     }
     if (uid === owner && /^記價群組$|^記價(開|關)\s*\d+$/.test(text.replace(/\s+/g, ''))) { reply_(ev.replyToken, token, quoteGroupCmd_(props, text.replace(/\s+/g, ''))); return; }
-    var code = (props.getProperty('QUOTE_KEY') || '').slice(-4);
+    if (uid === owner && text.replace(/\s+/g, '') === '店員暗號') { reply_(ev.replyToken, token, '店員要加入：請店員私訊我「我是店員' + teamCode_(props) + '」\n（暗號只有老闆查得到，不要貼在群組裡）'); return; }
+    var code = teamCode_(props);
     if (code && text.replace(/\s+/g, '') === '我是店員' + code) {
       var team = teamIds_(props); if (team.indexOf(uid) < 0) { team.push(uid); props.setProperty('QUOTE_TEAM', team.join(',')); }
       reply_(ev.replyToken, token, '✅ 已加入店員。之後您在群組回的價格也會記成「我們的報價」。'); return;

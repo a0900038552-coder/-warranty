@@ -141,7 +141,7 @@ function publish() {
   clearTimeout(pubTimer);
   pubTimer = setTimeout(async () => {
     try {
-      await setDoc(doc(db, 'settings', 'acc_showcase'), { json, count: list.length, updatedAt: new Date().toISOString(), updatedBy: auth.currentUser.email });
+      await setDoc(doc(db, 'settings', 'acc_showcase'), { json, count: list.length, updatedAt: new Date().toISOString() });   // 公開可讀，不放員工 Email
       try { localStorage.setItem('acc-showcase', json); } catch {}
     } catch (e) { console.warn('官網配件清單更新失敗', e); toast('⚠️ 官網配件清單更新失敗'); }
   }, 1500);

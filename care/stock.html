@@ -237,7 +237,7 @@ function publishLine(m) {
   clearTimeout(lineTimer);
   lineTimer = setTimeout(async () => {
     try {
-      await setDoc(doc(db, 'settings', 'used_showcase'), { json, count: items.length, updatedAt: new Date().toISOString(), updatedBy: auth.currentUser.email });
+      await setDoc(doc(db, 'settings', 'used_showcase'), { json, count: items.length, updatedAt: new Date().toISOString() });   // 公開可讀，不放員工 Email
       try { localStorage.setItem('line-showcase', json); } catch {}
     } catch (e) { console.warn('LINE 中古機清單更新失敗', e); }
   }, 2000);
