@@ -19,6 +19,7 @@ Google Apps Script，一支程式處理所有 LINE 事件。**改完要手動貼
 | `GET ?action=orderView&k=` | `orderView_` | 查看訂單／PDF |
 | `GET ?action=ics&k=` | `visitIcs_` | 預約看機的行事曆檔 |
 | `GET ?action=showcase` | `showcasePublic_` | 官網公開清單（中古機＋配件，5 分鐘快取） |
+| `GET ?action=prices&store=楠梓店` | `pricesPublic_` | 官網維修查價：門市清單＋該店價格（只給「官網顯示」不是「否」的機型，10 分鐘快取） |
 | `GET ?action=basicIds` | `basicId_` | 兩店 LINE 基本 ID |
 | `GET ?action=autoReplyTest&store=&q=` | — | 測試某句話會不會觸發自動回覆（不傳訊息） |
 
@@ -40,7 +41,7 @@ Google Apps Script，一支程式處理所有 LINE 事件。**改完要手動貼
 - **備份／還原**：`backupFirestore`（每月 1 號 03:00）、`restoreBackup_`
 
 ## 指令碼屬性（機密，不寫進程式碼）
-`BOT_PASSWORD`、`NANZI_TOKEN`、`DEXIAN_TOKEN`、`QUOTE_TOKEN`、`QUOTE_KEY`、`STORE_KEY`（兩店 webhook 暗號）、`TEAM_CODE`（店員加入暗號「我是店員XXXX」，老闆私訊機器人「店員暗號」可查）、`QUOTE_OWNER`、`QUOTE_TEAM`、`BOOKING_SHEET_ID`；`MANUAL_CHAT`（手動聊天名單，程式自己記）；`WEB_HASH_*` / `WEB_RUN_*` / `WEB_CHECK_*` / `WEB_STALE_*` 是程式自己記的狀態。
+`BOT_PASSWORD`、`NANZI_TOKEN`、`DEXIAN_TOKEN`、`QUOTE_TOKEN`、`QUOTE_KEY`、`STORE_KEY`（兩店 webhook 暗號）、`TEAM_CODE`（店員加入暗號「我是店員XXXX」，老闆私訊機器人「店員暗號」可查）、`QUOTE_OWNER`、`QUOTE_TEAM`、`BOOKING_SHEET_ID`、`PRICE_SHEET_ID`（維修價目表，沒設用程式裡的預設 ID）；`MANUAL_CHAT`（手動聊天名單，程式自己記）；`WEB_HASH_*` / `WEB_RUN_*` / `WEB_CHECK_*` / `WEB_STALE_*` 是程式自己記的狀態。
 
 ## 額度原則
 自動回覆一律用 Reply（不扣 LINE 訊息額度）；只有員工主動操作才用 Push。
@@ -90,3 +91,11 @@ A 啟用｜B 名稱｜C 內容說明｜D 加購價（留空＝品項原價合計
 - 指令碼屬性 `QUOTE_GROUPS`＝{ groupId: { name, on } }。群組有人說話或機器人加入時自動登記。
 - 老闆私訊機器人「記價群組」看清單；「記價開 N」「記價關 N」切換。設定過一次後（`QUOTE_GROUP_DEFAULT=off`），新加入的群組預設不記錄。
 - 關閉的群組完全不處理（不記價、不記問題）。
+
+## 線上估價（官網查價 → LINE 報價卡）（`priceBook_`、`pricesPublic_`、`estimate_`、`onlineQuote_`）
+- 價格來源：Google 試算表「復原者維修價目表（官網＋LINE 報價用）」（`PRICE_SHEET_ID`，預設 `PRICE_SHEET_ID_DEFAULT`；檔案在 i0935349954 帳號，已共用給 a0900038552 帳號）。每間店一個分頁：A 品牌｜B 型號｜C 官網顯示（是／否）｜後面每個項目兩欄「原廠／副廠」或一欄「價格」（第 1 列項目、第 2 列種類）。「門市資料」分頁給地址電話；「OPPO・realme原廠參考」C3＝預估工資。改完 10 分鐘內生效（快取 `pb_v1`）。
+- 顯示規則（`estimate_`，官網的 `est()` 是同一套）：原廠＋副廠都有 → 副廠～原廠；只有副廠 → 「副廠 ○○ 起」；只有原廠 → 原廠價（OPPO、realme 為零件費～零件費＋工資）；都沒有 → LINE 詢價。
+- 官網查價頁：選門市 → 品牌 → 型號 → 項目 → 「傳到 LINE 估價」開 `line.me/R/oaMessage/@ID/?【線上估價】…`，客人自己按送出。沒有 LINE 官方帳號的門市改成打電話。
+- 機器人：訊息開頭是「【線上估價】」→ `onlineQuote_` 讀「機型：」「項目：」，用**這個官方帳號那間店**的價格回 Flex 報價卡（原廠／副廠、保固天數讀 `care/rules.js` 的 `CATS`）＋「📅 預約維修」（LIFF 預填分店／項目／機型）＋「📞 打電話」。查不到機型 → 回「師傅會直接回覆」。同一位客人 6 小時內超過 `PRICE_LIMIT`（10）次就不再回卡。每次都記在「自動回覆紀錄」。
+- ⚠️ Cloudflare Worker 的 `gasHandles()` 要包含「【線上估價】」，不然 Gemini 會搶先回。
+- 檢查：Apps Script 編輯器執行 `testPrices`（看執行紀錄）。

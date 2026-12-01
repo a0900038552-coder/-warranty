@@ -90,6 +90,7 @@ function doGet(e) {
   if (p.action === 'basicIds') return json_({ nanzi: basicId_('nanzi'), dexian: basicId_('dexian') });
   if (p.action === 'orderView') return json_(orderView_(String(p.k || '')));
   if (p.action === 'ics') return visitIcs_(String(p.k || ''));
+  if (p.action === 'prices') return json_(pricesPublic_(String(p.store || '')));   // 官網維修查價（10 分鐘快取）
   if (p.action === 'showcase') return ContentService.createTextOutput(showcasePublic_()).setMimeType(ContentService.MimeType.JSON);
   if (p.action === 'autoReplyTest') {   // 測試：這句話在某間店會不會觸發自動回覆（不會真的傳訊息）
     var st = STORES[p.store] || STORES.nanzi, rows = autoReplyRows_(), q = String(p.q || '').replace(/\s+/g, '').toLowerCase(), hit = -1;
@@ -167,6 +168,7 @@ function handleEvent_(ev, store, token) {
     if (acc) { acceptProposal_(ev, store, token, userId, acc[1]); return; }
     if (/^(配件|配件好康|看配件|配件型錄|配件優惠|配件專區)$/.test(raw.trim())) { reply_(ev.replyToken, token, accessoryCarousel_(storeKey_(store))); return; }
     if (/^我有興趣[:：]/.test(raw.trim())) { usedInterest_(ev, store, token, raw.trim()); return; }
+    if (/^\s*【線上估價】/.test(raw)) { onlineQuote_(ev, store, token, userId, raw); return; }   // 官網查價頁傳來的估價（見 onlineQuote_）
     try { rememberChat_(userId, store, token); } catch (e) { console.error(e); }   // 記下最近傳訊的客人（給「手動 名字」用）
     var manual = isManual_(userId);   // 店員已接手（私訊機器人「手動 名字」）→ 下面猜意思的自動回覆都不回
     if (!manual && isUsedShopIntent_(raw)) { reply_(ev.replyToken, token, usedShowcase_(store)); autoLog_(store.branch, raw.replace(/\s+/g, ''), '中古機現貨', ''); return; }
@@ -1461,6 +1463,175 @@ function usedInterest_(ev, store, token, raw) {
   if (it) qr.unshift({ type: 'action', action: { type: 'postback', label: ad ? '📅 預約看機＋' + ad.items.length + '件配件' : '📅 預約看機',
     data: 'act=dep&id=' + it.id, displayText: '我要預約看機：' + itemTitle_(it).slice(0, 40) } });
   reply_(ev.replyToken, token, [{ type: 'text', text: msg, quickReply: { items: qr } }]);
+}
+
+/* ───────── 線上估價：官網查價 → 客人傳到 LINE → 回報價卡 ─────────
+ * 價格來源：Google 試算表「復原者維修價目表（官網＋LINE 報價用）」（指令碼屬性 PRICE_SHEET_ID，沒設用下面預設值）
+ *   每間店一個分頁（A 品牌｜B 型號｜C 官網顯示｜之後每個項目「原廠／副廠」兩欄，或單一「價格」欄），第 1 列項目名、第 2 列原廠／副廠／價格
+ *   「門市資料」分頁：門市、地址、電話、營業時間；「OPPO・realme原廠參考」C3＝預估工資
+ * 官網：GET ?action=prices&store=楠梓店 → 只給「官網顯示」不是「否」的機型（iPhone、iPad 預設否）
+ * LINE：客人傳「【線上估價】…機型：…項目：…」→ 依「這個官方帳號的分店」價格回 Flex 報價卡（Reply，免費）
+ * 價格改完 10 分鐘內生效（快取）。
+ */
+var PRICE_SHEET_ID_DEFAULT = '15keMB8gVm1ef5FiqWvP6ihZc_-BJtH15vky1V6-TPi8';
+var PRICE_TTL = 600;
+var PRICE_SKIP = ['說明', '門市資料', '官網價格區間', 'OPPO・realme原廠參考'];
+var PRICE_LABOUR_BRANDS = /^(OPPO|realme)$/i;   // 這兩牌原廠價只有零件費 → 顯示 零件費～零件費＋工資
+var PRICE_LIMIT = 10;                           // 同一位客人 6 小時內最多查幾次
+var STORE_OA = { '楠梓店': '@826ztlds', '德賢店': '@347agrda' };
+var ITEM_CAT = { '螢幕': 'screen', '電池': 'battery', '充電孔': 'port', '後鏡頭': 'camera', '前鏡頭': 'camera', '麥克風': 'flex', '主機板': 'board' };
+var ITEM_ALIAS = { '換螢幕': '螢幕', '液晶': '螢幕', '換電池': '電池', '尾插': '充電孔', '充電': '充電孔', '鏡頭': '後鏡頭', '主鏡頭': '後鏡頭' };
+
+function priceBook_() {
+  var c = CacheService.getScriptCache(), hit = cacheGetBig_(c, 'pb_v1');
+  if (hit) return JSON.parse(hit);
+  var id = PropertiesService.getScriptProperties().getProperty('PRICE_SHEET_ID') || PRICE_SHEET_ID_DEFAULT;
+  var ss = SpreadsheetApp.openById(id), book = { at: new Date().toISOString(), labour: 700, stores: [], data: {} };
+  var lab = ss.getSheetByName('OPPO・realme原廠參考');
+  if (lab) { var lv = Number(lab.getRange('C3').getValue()); if (lv > 0) book.labour = lv; }
+  var info = ss.getSheetByName('門市資料'), infoMap = {};
+  if (info) {
+    var iv = info.getDataRange().getDisplayValues(), h = -1;
+    iv.forEach(function (r, i) { if (h < 0 && String(r[0]).trim() === '門市') h = i; });
+    if (h >= 0) iv.slice(h + 1).forEach(function (r) {
+      var n = String(r[0]).trim(); if (!n || !r[1]) return;
+      infoMap[n] = { n: n, addr: String(r[1]).trim(), tel: String(r[2]).trim(), hours: String(r[3]).trim() };
+    });
+  }
+  ss.getSheets().forEach(function (sh) {
+    var name = sh.getName();
+    if (PRICE_SKIP.indexOf(name) >= 0 || String(sh.getRange('A1').getValue()).trim() !== '品牌' || sh.getLastRow() < 3) return;
+    var v = sh.getRange(1, 1, sh.getLastRow(), sh.getLastColumn()).getValues(), cols = [], item = '';
+    for (var j = 3; j < v[0].length; j++) {
+      if (String(v[0][j]).trim()) item = String(v[0][j]).trim();
+      var kind = String(v[1][j]).trim();
+      if (item) cols.push({ j: j, item: item, k: kind === '副廠' ? 1 : kind === '原廠' ? 0 : -1 });
+    }
+    var data = {};
+    for (var i = 2; i < v.length; i++) {
+      var b = String(v[i][0]).trim(), m = String(v[i][1]).trim(); if (!b || !m) continue;
+      var p = {};
+      cols.forEach(function (col) {
+        var n = Number(String(v[i][col.j]).replace(/[^\d.]/g, '')) || 0; if (!n) return;
+        if (col.k < 0) p[col.item] = n;
+        else { if (!Array.isArray(p[col.item])) p[col.item] = [0, 0]; p[col.item][col.k] = n; }
+      });
+      (data[b] = data[b] || {})[m] = { s: String(v[i][2]).trim() === '否' ? 0 : 1, p: p };
+    }
+    book.data[name] = data;
+    var si = infoMap[name] || { n: name };
+    si.oa = STORE_OA[name] || '';
+    book.stores.push(si);
+  });
+  cachePutBig_(c, 'pb_v1', JSON.stringify(book), PRICE_TTL);
+  return book;
+}
+function pricesPublic_(store) {
+  try {
+    var book = priceBook_(), st = book.data[store] ? store : (book.stores[0] || {}).n, out = {};
+    var d = book.data[st] || {};
+    Object.keys(d).forEach(function (b) { Object.keys(d[b]).forEach(function (m) {
+      if (d[b][m].s) (out[b] = out[b] || {})[m] = d[b][m].p;
+    }); });
+    return { ok: true, at: book.at, labour: book.labour, stores: book.stores, store: st, data: out };
+  } catch (e) { console.error(e); return { ok: false, error: String(e.message || e) }; }
+}
+// 估價顯示規則（官網 index.html 的 est() 是同一套，改這裡要一起改）
+function estimate_(brand, v, labour) {
+  if (typeof v === 'number') return { text: money_(v), lo: v, hi: v };
+  var o = (v && v[0]) || 0, a = (v && v[1]) || 0, top = o && PRICE_LABOUR_BRANDS.test(brand) ? o + labour : o;
+  if (o && a) { var lo = Math.min(a, o), hi = Math.max(a, top); return { text: money_(lo) + '～' + money_(hi), lo: lo, hi: hi }; }
+  if (a) return { text: '副廠 ' + money_(a) + ' 起', lo: a, hi: 0 };
+  if (o) return { text: top > o ? money_(o) + '～' + money_(top) : money_(o), lo: o, hi: top };
+  return { text: 'LINE 詢價', lo: 0, hi: 0 };
+}
+// 保固天數讀 care/rules.js 的 CATS（保固規則唯一來源），6 小時快取
+function warrantyCats_() {
+  var c = CacheService.getScriptCache(), hit = c.get('rules_cats');
+  if (hit) return JSON.parse(hit);
+  var cats = {};
+  try {
+    var js = UrlFetchApp.fetch('https://a0900038552-coder.github.io/-warranty/care/rules.js', { muteHttpExceptions: true }).getContentText();
+    var re = /(\w+):\s*\{\s*label:\s*'([^']*)',\s*base:\s*(\d+|null),\s*care:\s*(\d+)/g, m;
+    while ((m = re.exec(js))) cats[m[1]] = { base: m[3] === 'null' ? null : Number(m[3]), care: Number(m[4]) };
+  } catch (e) { console.error(e); }
+  c.put('rules_cats', JSON.stringify(cats), 21600);
+  return cats;
+}
+function pnorm_(s) { return String(s || '').toLowerCase().replace(/[\s\-_()（）／\/+＋]/g, ''); }
+function findPriceModel_(data, text) {
+  var q = pnorm_(text), best = null, bestLen = 0;
+  Object.keys(data).forEach(function (b) { Object.keys(data[b]).forEach(function (m) {
+    var full = pnorm_(b + m), mm = pnorm_(m), len = 0;
+    if (q === full || q === mm) len = 999;
+    else if (q.slice(-mm.length) === mm) len = mm.length;
+    if (len > bestLen) { bestLen = len; best = { brand: b, model: m, p: data[b][m].p }; }
+  }); });
+  return best;
+}
+function onlineQuote_(ev, store, token, userId, raw) {
+  var t = String(raw || '');
+  var mLine = (t.match(/機型[:：]\s*(.+)/) || [])[1] || '', iLine = (t.match(/項目[:：]\s*(.+)/) || [])[1] || '';
+  var c = CacheService.getScriptCache(), key = 'oq_' + userId, n = Number(c.get(key) || 0);
+  if (n >= PRICE_LIMIT) {
+    reply_(ev.replyToken, token, '您今天查詢的次數比較多，我們已收到訊息，門市師傅會直接回覆您報價，請稍候 🙏');
+    autoLog_(store.branch, t.replace(/\s+/g, ' ').slice(0, 80), '線上估價（超過次數）', '');
+    return;
+  }
+  c.put(key, String(n + 1), 21600);
+  var book;
+  try { book = priceBook_(); } catch (e) { console.error(e); }
+  var hit = book && findPriceModel_(book.data[store.branch] || {}, mLine.trim());
+  if (!hit) {
+    reply_(ev.replyToken, token, '收到您的估價需求 🙏\n' + (mLine ? '機型：' + mLine.trim() + '\n' : '') + (iLine ? '項目：' + iLine.trim() + '\n' : '') + '\n這款我們還沒有建檔價格，師傅看到會直接回覆您報價～');
+    autoLog_(store.branch, t.replace(/\s+/g, ' ').slice(0, 80), '線上估價（查無機型）', mLine);
+    return;
+  }
+  var want = [];
+  iLine.split(/[、,，\/／;；]/).forEach(function (x) {
+    x = x.replace(/[（(].*$/, '').trim(); x = ITEM_ALIAS[x] || x;
+    if (x && want.indexOf(x) < 0) want.push(x);
+  });
+  if (!want.length) want = Object.keys(hit.p);
+  var cats = warrantyCats_(), rows = [], codes = [];
+  want.slice(0, 6).forEach(function (it) {
+    var v = hit.p[it], lines = [];
+    if (Array.isArray(v)) {
+      if (v[0]) lines.push(['原廠', PRICE_LABOUR_BRANDS.test(hit.brand) ? money_(v[0]) + '～' + money_(v[0] + book.labour) + '（零件＋工資）' : money_(v[0])]);
+      if (v[1]) lines.push(['副廠', money_(v[1])]);
+    } else if (typeof v === 'number') lines.push(['價格', money_(v)]);
+    if (!lines.length) lines.push(['價格', '請師傅報價']);
+    var cat = ITEM_CAT[it], w = cat && cats[cat];
+    if (w && w.base) lines.push(['保固', w.base + ' 天' + (w.care ? '（加 LINE 綁 CARE+ 再＋' + w.care + ' 天）' : '')]);
+    if (cat && ['screen', 'battery', 'port', 'camera', 'board'].indexOf(cat) >= 0 && codes.indexOf(cat) < 0) codes.push(cat);
+    rows.push({ type: 'box', layout: 'vertical', spacing: 'xs', margin: 'lg', contents: [{ type: 'text', text: it, weight: 'bold', size: 'md', color: '#d7261e' }].concat(lines.map(function (l) {
+      return { type: 'box', layout: 'baseline', contents: [{ type: 'text', text: l[0], size: 'sm', color: '#888888', flex: 2 }, { type: 'text', text: l[1], size: 'sm', wrap: true, flex: 7, weight: l[0] === '保固' ? 'regular' : 'bold' }] };
+    })) });
+  });
+  var title = hit.brand + ' ' + hit.model;
+  var q = ['store=' + storeKey_(store), 'model=' + encodeURIComponent(title)];
+  if (codes.length) q.push('issue=' + codes.join(','));
+  var phone = String(STORE_PHONE[storeKey_(store)] || '').replace(/[^\d+]/g, '');
+  var btns = [{ type: 'button', style: 'primary', color: '#d7261e', height: 'sm', action: { type: 'uri', label: '📅 預約維修', uri: 'https://liff.line.me/' + BOOKING_LIFF_ID + '?' + q.join('&') } }];
+  if (phone) btns.push({ type: 'button', style: 'secondary', height: 'sm', action: { type: 'uri', label: '📞 打電話給' + store.branch, uri: 'tel:' + phone } });
+  var bubble = { type: 'bubble',
+    header: { type: 'box', layout: 'vertical', backgroundColor: '#16181d', paddingAll: '16px', contents: [
+      { type: 'text', text: '🔧 線上估價｜' + store.branch, color: '#ffc928', size: 'sm', weight: 'bold' },
+      { type: 'text', text: title, color: '#ffffff', size: 'lg', weight: 'bold', wrap: true }] },
+    body: { type: 'box', layout: 'vertical', contents: rows.concat([{ type: 'text', text: '以上為參考價，實際價格以到店檢測為準。現場維修多數當天完成。', size: 'xs', color: '#888888', wrap: true, margin: 'xl' }]) },
+    footer: { type: 'box', layout: 'vertical', spacing: 'sm', contents: btns } };
+  var ok = reply_(ev.replyToken, token, [{ type: 'flex', altText: '線上估價：' + title, contents: bubble }]);
+  if (!ok) ok = reply_(ev.replyToken, token, '線上估價：' + title + '\n' + want.map(function (it) { return it + ' ' + estimate_(hit.brand, hit.p[it], book.labour).text; }).join('\n') + '\n（參考價，實際以到店檢測為準）');
+  autoLog_(store.branch, t.replace(/\s+/g, ' ').slice(0, 80), '線上估價', title + ' ' + want.join('、') + (ok ? '' : ' 回覆失敗'));
+}
+// 編輯器執行：檢查價目表讀不讀得到（看執行紀錄）
+function testPrices() {
+  CacheService.getScriptCache().remove('pb_v1_n');
+  var r = pricesPublic_('楠梓店');
+  console.log(JSON.stringify({ ok: r.ok, error: r.error, stores: (r.stores || []).map(function (s) { return s.n + (s.oa ? '(' + s.oa + ')' : ''); }), brands: Object.keys(r.data || {}), labour: r.labour }));
+  var s = r.data && r.data.Samsung, m = s && Object.keys(s)[0];
+  if (m) console.log(m + ' ' + JSON.stringify(s[m]));
+  console.log(JSON.stringify(warrantyCats_()));
 }
 
 var STORE_ADDR = { '楠梓店': '高雄市楠梓區楠梓路10號', '德賢店': '高雄市楠梓區德賢路258號' };
