@@ -55,6 +55,7 @@
 | `staff-system.html` | 內部系統 V2（員工、請假、公告、庫存調撥、薪資…）|
 | `checkin.html` | 打卡機（`attendance`） |
 | `booking/index.html` | LINE LIFF 預約表單（圖文選單「立即預約」），送出後由 GAS 建立 `bookings` |
+| `sell/index.html` | 舊手機收購估價（含 iPhone，**只從 LINE 給連結，不放官網**）：`?store=nanzi\|dexian`，選機型／容量／外觀等看參考收購價 → 一鍵傳「【中古機估價】」到該店 LINE → GAS `buyQuote_` 回估價卡。價格在維修價目表試算表的「中古機收購」「收購扣款」分頁 |
 | `booking/order.html` | 中古機線上訂單：`?t=` 填單（檢測報告、IMEI 只顯示末 4 碼、流程、注意事項、禮包、付款方式、同意）→ GAS 建 `reservations`；`?k=` 查看訂單／下載 PDF |
 | `dm/` | 2026 秋冬配件 DM 網頁＋圖 |
 
@@ -79,4 +80,5 @@
 - 按了手動聊天機器人還在回 → `line-webhook.gs` 的 `manualCmd_`、`isManual_`（LINE 後台的手動聊天 webhook 收不到，要私訊機器人「停用回覆 名字」，「開啟回覆 名字」恢復）
 - 報價機器人解析錯 → `line-webhook.gs` 的 `parseQuoteLines_`、`lookupQuotes_`（`quotes.html` 也有一份 `parseQuoteLines_`，兩邊要一起改）
 - 官網查價／LINE 線上估價卡價格不對 → Google 試算表「復原者維修價目表」；程式在 `line-webhook.gs` 的 `priceBook_`、`estimate_`、`onlineQuote_`
+- 收購估價價格／扣款不對 → 試算表「中古機收購」「收購扣款」分頁；程式 `line-webhook.gs` 的 `buyBook_`、`buyEstimate_`、`buyQuote_`（`sell/index.html` 的 `calc()` 同一套，兩邊一起改）
 - 比價網站爬不到 → `line-webhook.gs` 的 `WEB_SOURCES`、`refreshWebPrices`
