@@ -91,6 +91,7 @@ function doGet(e) {
   if (p.action === 'orderView') return json_(orderView_(String(p.k || '')));
   if (p.action === 'ics') return visitIcs_(String(p.k || ''));
   if (p.action === 'prices') return json_(pricesPublic_(String(p.store || '')));   // 官網維修查價（10 分鐘快取）
+  if (p.action === 'buyback') return json_(buybackPublic_());   // 中古機收購估價頁 sell/（10 分鐘快取）
   if (p.action === 'showcase') return ContentService.createTextOutput(showcasePublic_()).setMimeType(ContentService.MimeType.JSON);
   if (p.action === 'autoReplyTest') {   // 測試：這句話在某間店會不會觸發自動回覆（不會真的傳訊息）
     var st = STORES[p.store] || STORES.nanzi, rows = autoReplyRows_(), q = String(p.q || '').replace(/\s+/g, '').toLowerCase(), hit = -1;
@@ -168,6 +169,7 @@ function handleEvent_(ev, store, token) {
     if (acc) { acceptProposal_(ev, store, token, userId, acc[1]); return; }
     if (/^(配件|配件好康|看配件|配件型錄|配件優惠|配件專區)$/.test(raw.trim())) { reply_(ev.replyToken, token, accessoryCarousel_(storeKey_(store))); return; }
     if (/^我有興趣[:：]/.test(raw.trim())) { usedInterest_(ev, store, token, raw.trim()); return; }
+    if (/^\s*【中古機估價】/.test(raw)) { buyQuote_(ev, store, token, userId, raw); return; }   // 收購估價頁 sell/ 傳來的（見 buyQuote_）
     if (/^\s*【線上估價】/.test(raw)) { onlineQuote_(ev, store, token, userId, raw); return; }   // 官網查價頁傳來的估價（見 onlineQuote_）
     try { rememberChat_(userId, store, token); } catch (e) { console.error(e); }   // 記下最近傳訊的客人（給「手動 名字」用）
     var manual = isManual_(userId);   // 店員已接手（私訊機器人「手動 名字」）→ 下面猜意思的自動回覆都不回
@@ -188,7 +190,7 @@ function handleEvent_(ev, store, token) {
     if (!m && !isCare && isBookingIntent_(text)) { autoLog_(store.branch, text, '預約判讀', ''); bookingIntent_(ev, store, token, raw); return; }
     if (!m) {
       if (isCare) { careWait_(userId, true); reply_(ev.replyToken, token, [{ type: 'text', text: CARE_INTRO }, termsImage_(store)]); }
-      else autoReply_(ev, store, token, raw);   // Google 試算表「自動回覆」分頁有對到關鍵字就回；沒對到就不回（留給店員／後台關鍵字）
+      else if (!autoReply_(ev, store, token, raw) && isSellIntent_(raw)) sellLink_(ev, store, token, raw);   // 試算表「自動回覆」有對到就回；沒對到但客人想賣手機 → 給收購估價頁；其他不回（留給店員／後台關鍵字）
       return;
     }
     bindCare_(ev, store, token, userId, m[1]);
@@ -1475,7 +1477,7 @@ function usedInterest_(ev, store, token, raw) {
  */
 var PRICE_SHEET_ID_DEFAULT = '15keMB8gVm1ef5FiqWvP6ihZc_-BJtH15vky1V6-TPi8';
 var PRICE_TTL = 600;
-var PRICE_SKIP = ['說明', '門市資料', '官網價格區間', 'OPPO・realme原廠參考'];
+var PRICE_SKIP = ['說明', '門市資料', '官網價格區間', 'OPPO・realme原廠參考', '中古機收購', '收購扣款'];
 var PRICE_LABOUR_BRANDS = /^(OPPO|realme)$/i;   // 這兩牌原廠價只有零件費 → 顯示 零件費～零件費＋工資
 var PRICE_LIMIT = 10;                           // 同一位客人 6 小時內最多查幾次
 var STORE_OA = { '楠梓店': '@826ztlds', '德賢店': '@347agrda' };
@@ -1632,6 +1634,169 @@ function testPrices() {
   var s = r.data && r.data.Samsung, m = s && Object.keys(s)[0];
   if (m) console.log(m + ' ' + JSON.stringify(s[m]));
   console.log(JSON.stringify(warrantyCats_()));
+}
+
+/* ───────── 中古機收購估價：估價頁（sell/）→ 客人傳到 LINE → 回收購估價卡 ─────────
+ * 價格放在維修價目表同一份試算表（PRICE_SHEET_ID）的兩個分頁，第一次讀取時自動建立：
+ *   「中古機收購」：A 品牌｜B 型號｜C 容量｜D 收購價最低｜E 收購價最高｜F 顯示（否＝不顯示）｜G 備註
+ *     D～E 是「外觀近全新、功能正常、電池 85% 以上」的良品價；沒填價格的列不會出現在估價頁
+ *   「收購扣款」：A 分類｜B 選項｜C 扣款｜D 說明。C 填數字＝扣多少元（負數＝加價）、填 10%＝扣價格的 10%、填「到店評估」＝不給價
+ *     每個分類第一個選項是預設；分類順序＝估價頁上問題的順序
+ * 估價頁：GET ?action=buyback → 機型價格＋扣款規則（10 分鐘快取）
+ * LINE：客人傳「【中古機估價】…機型：…」→ 這裡重新計算（不相信網頁帶來的金額）→ 回 Flex 估價卡
+ * 計算規則 buyEstimate_ 跟 sell/index.html 的 calc() 是同一套，改這裡要一起改。
+ */
+var BUY_SHEET = '中古機收購', BUY_DED_SHEET = '收購扣款';
+var BUY_PAGE = 'https://a0900038552-coder.github.io/-warranty/sell/';
+var BUY_SEED = [   // 第一次建立分頁時預先列好的機型與容量（價格空白，老闆填）
+  ['iPhone', 'iPhone 17 Pro Max', '256GB,512GB,1TB,2TB'], ['iPhone', 'iPhone 17 Pro', '256GB,512GB,1TB'], ['iPhone', 'iPhone Air', '256GB,512GB,1TB'], ['iPhone', 'iPhone 17', '256GB,512GB'],
+  ['iPhone', 'iPhone 16 Pro Max', '256GB,512GB,1TB'], ['iPhone', 'iPhone 16 Pro', '128GB,256GB,512GB,1TB'], ['iPhone', 'iPhone 16 Plus', '128GB,256GB,512GB'], ['iPhone', 'iPhone 16', '128GB,256GB,512GB'], ['iPhone', 'iPhone 16e', '128GB,256GB,512GB'],
+  ['iPhone', 'iPhone 15 Pro Max', '256GB,512GB,1TB'], ['iPhone', 'iPhone 15 Pro', '128GB,256GB,512GB,1TB'], ['iPhone', 'iPhone 15 Plus', '128GB,256GB,512GB'], ['iPhone', 'iPhone 15', '128GB,256GB,512GB'],
+  ['iPhone', 'iPhone 14 Pro Max', '128GB,256GB,512GB,1TB'], ['iPhone', 'iPhone 14 Pro', '128GB,256GB,512GB,1TB'], ['iPhone', 'iPhone 14 Plus', '128GB,256GB,512GB'], ['iPhone', 'iPhone 14', '128GB,256GB,512GB'],
+  ['iPhone', 'iPhone 13 Pro Max', '128GB,256GB,512GB,1TB'], ['iPhone', 'iPhone 13 Pro', '128GB,256GB,512GB,1TB'], ['iPhone', 'iPhone 13', '128GB,256GB,512GB'], ['iPhone', 'iPhone 13 mini', '128GB,256GB,512GB'],
+  ['iPhone', 'iPhone 12 Pro Max', '128GB,256GB,512GB'], ['iPhone', 'iPhone 12 Pro', '128GB,256GB,512GB'], ['iPhone', 'iPhone 12', '64GB,128GB,256GB'], ['iPhone', 'iPhone 12 mini', '64GB,128GB,256GB'],
+  ['iPhone', 'iPhone 11 Pro Max', '64GB,256GB,512GB'], ['iPhone', 'iPhone 11 Pro', '64GB,256GB,512GB'], ['iPhone', 'iPhone 11', '64GB,128GB,256GB'],
+  ['iPhone', 'iPhone SE (第3代)', '64GB,128GB,256GB'], ['iPhone', 'iPhone SE (第2代)', '64GB,128GB,256GB'],
+  ['Samsung', 'Galaxy S25 Ultra', '256GB,512GB,1TB'], ['Samsung', 'Galaxy S25+', '256GB,512GB'], ['Samsung', 'Galaxy S25', '256GB,512GB'],
+  ['Samsung', 'Galaxy S24 Ultra', '256GB,512GB,1TB'], ['Samsung', 'Galaxy S24+', '256GB,512GB'], ['Samsung', 'Galaxy S24', '256GB,512GB'], ['Samsung', 'Galaxy S24 FE', '128GB,256GB'],
+  ['Samsung', 'Galaxy S23 Ultra', '256GB,512GB,1TB'], ['Samsung', 'Galaxy S23+', '256GB,512GB'], ['Samsung', 'Galaxy S23', '128GB,256GB'],
+  ['Samsung', 'Galaxy Z Fold7', '256GB,512GB,1TB'], ['Samsung', 'Galaxy Z Flip7', '256GB,512GB'], ['Samsung', 'Galaxy Z Fold6', '256GB,512GB,1TB'], ['Samsung', 'Galaxy Z Flip6', '256GB,512GB'],
+  ['Samsung', 'Galaxy Z Fold5', '256GB,512GB,1TB'], ['Samsung', 'Galaxy Z Flip5', '256GB,512GB'],
+  ['Samsung', 'Galaxy A56', '128GB,256GB'], ['Samsung', 'Galaxy A55', '128GB,256GB'], ['Samsung', 'Galaxy A36', '128GB,256GB'], ['Samsung', 'Galaxy A35', '128GB,256GB'],
+  ['Google', 'Pixel 10 Pro XL', '256GB,512GB,1TB'], ['Google', 'Pixel 10 Pro', '128GB,256GB,512GB'], ['Google', 'Pixel 10', '128GB,256GB'],
+  ['Google', 'Pixel 9 Pro XL', '128GB,256GB,512GB'], ['Google', 'Pixel 9 Pro', '128GB,256GB,512GB'], ['Google', 'Pixel 9', '128GB,256GB'], ['Google', 'Pixel 9a', '128GB,256GB'],
+  ['Google', 'Pixel 8 Pro', '128GB,256GB'], ['Google', 'Pixel 8', '128GB,256GB'], ['Google', 'Pixel 8a', '128GB']
+];
+var BUY_DED_SEED = [   // 建議值，老闆可直接在試算表改
+  ['外觀', '近全新（幾乎看不到刮痕）', 0, ''], ['外觀', '輕微使用痕跡', '5%', ''], ['外觀', '明顯刮傷／掉漆／撞傷', '15%', ''], ['外觀', '背蓋或邊框破裂', '到店評估', ''],
+  ['螢幕', '正常', 0, ''], ['螢幕', '有細刮痕', '3%', ''], ['螢幕', '有烙印／亮點／色斑', '20%', ''], ['螢幕', '螢幕破裂', '到店評估', ''],
+  ['電池健康度', '85% 以上', 0, 'iPhone：設定→電池→電池健康度'], ['電池健康度', '80～84%', 500, ''], ['電池健康度', '79% 以下或顯示需維修', 1000, ''], ['電池健康度', '不清楚（到店檢測）', 0, ''],
+  ['功能', '全部正常', 0, '含 Face ID／指紋、鏡頭、喇叭、按鍵、充電、訊號'], ['功能', '曾經維修過或換過非原廠零件', '10%', ''], ['功能', '有功能異常', '到店評估', ''],
+  ['配件', '只有手機', 0, ''], ['配件', '原廠盒裝配件齊全', -300, '負數＝加價']
+];
+function buyBook_() {
+  var c = CacheService.getScriptCache(), hit = cacheGetBig_(c, 'bb_v1');
+  if (hit) return JSON.parse(hit);
+  var id = PropertiesService.getScriptProperties().getProperty('PRICE_SHEET_ID') || PRICE_SHEET_ID_DEFAULT;
+  var ss = SpreadsheetApp.openById(id), sh = ss.getSheetByName(BUY_SHEET), dd = ss.getSheetByName(BUY_DED_SHEET);
+  if (!sh) {
+    sh = ss.insertSheet(BUY_SHEET);
+    var rows = [['品牌', '型號', '容量', '收購價最低', '收購價最高', '顯示', '備註']];
+    BUY_SEED.forEach(function (r) { r[2].split(',').forEach(function (cap) { rows.push([r[0], r[1], cap, '', '', '是', '']); }); });
+    sh.getRange(1, 1, rows.length, 7).setValues(rows);
+    sh.getRange('A1:G1').setFontWeight('bold').setBackground('#fff2cc'); sh.setFrozenRows(1);
+    sh.getRange('I1').setValue('D～E 填「外觀近全新、功能正常、電池 85% 以上」的收購價（可只填一個）；價格空白的機型不會出現在估價頁；F 填「否」可暫時隱藏。改完 10 分鐘內生效。');
+  }
+  if (!dd) {
+    dd = ss.insertSheet(BUY_DED_SHEET);
+    var d = [['分類', '選項', '扣款', '說明']].concat(BUY_DED_SEED);
+    dd.getRange(1, 1, d.length, 4).setValues(d);
+    dd.getRange('A1:D1').setFontWeight('bold').setBackground('#fff2cc'); dd.setFrozenRows(1);
+    dd.getRange('F1').setValue('扣款：數字＝扣多少元（負數＝加價）、10%＝扣收購價的 10%、「到店評估」＝不給價。每個分類第一個選項是預設；分類順序＝估價頁問題順序。');
+  }
+  var book = { at: new Date().toISOString(), models: [], groups: [] }, idx = {};
+  sh.getDataRange().getValues().slice(1).forEach(function (r) {
+    var b = String(r[0]).trim(), m = String(r[1]).trim(), cap = String(r[2]).trim();
+    var lo = Number(String(r[3]).replace(/[^\d.]/g, '')) || 0, hi = Number(String(r[4]).replace(/[^\d.]/g, '')) || 0;
+    if (!b || !m || String(r[5]).trim() === '否' || !(lo || hi)) return;
+    if (!lo) lo = hi; if (!hi) hi = lo;
+    var k = b + '|' + m;
+    if (!idx[k]) { idx[k] = { b: b, m: m, c: [] }; book.models.push(idx[k]); }
+    idx[k].c.push([cap, Math.min(lo, hi), Math.max(lo, hi)]);
+  });
+  var gi = {};
+  dd.getDataRange().getValues().slice(1).forEach(function (r) {
+    var g = String(r[0]).trim(), o = String(r[1]).trim(); if (!g || !o) return;
+    if (!gi[g]) { gi[g] = { g: g, o: [] }; book.groups.push(gi[g]); }
+    gi[g].o.push([o, String(r[2]).trim() || '0', String(r[3]).trim()]);
+  });
+  cachePutBig_(c, 'bb_v1', JSON.stringify(book), PRICE_TTL);
+  return book;
+}
+function buybackPublic_() {
+  try { var b = buyBook_(); return { ok: true, at: b.at, models: b.models, groups: b.groups, oa: STORE_OA }; }
+  catch (e) { console.error(e); return { ok: false, error: String(e.message || e) }; }
+}
+// 估價計算（sell/index.html 的 calc() 是同一套）：lo/hi 良品價；picks＝每個分類選到的扣款字串
+function buyEstimate_(lo, hi, picks) {
+  var pct = 0, amt = 0, ask = false;
+  picks.forEach(function (v) {
+    v = String(v || '0').trim();
+    if (/評估|洽詢/.test(v)) ask = true;
+    else if (/%$/.test(v)) pct += Number(v.replace(/[^\d.\-]/g, '')) || 0;
+    else amt += Number(v.replace(/[^\d.\-]/g, '')) || 0;
+  });
+  var f = function (x) { return Math.max(0, Math.floor((x * (1 - pct / 100) - amt) / 100) * 100); };
+  var a = f(lo), b = f(hi);
+  if (ask || !b) return { ask: true, lo: 0, hi: 0, text: '需到店評估' };
+  return { ask: false, lo: a, hi: b, text: a === b ? money_(a) : money_(a) + '～' + money_(b) };
+}
+function buyQuote_(ev, store, token, userId, raw) {
+  var t = String(raw || ''), mLine = ((t.match(/機型[:：]\s*(.+)/) || [])[1] || '').trim();
+  var c = CacheService.getScriptCache(), key = 'bq_' + userId, n = Number(c.get(key) || 0);
+  var log = t.replace(/\s+/g, ' ').slice(0, 80);
+  if (n >= PRICE_LIMIT) { reply_(ev.replyToken, token, '您今天估價的次數比較多，我們已收到訊息，門市會直接回覆您收購價，請稍候 🙏'); autoLog_(store.branch, log, '中古機估價（超過次數）', ''); return; }
+  c.put(key, String(n + 1), 21600);
+  var book; try { book = buyBook_(); } catch (e) { console.error(e); }
+  var hit = null, cap = null, q = pnorm_(mLine), best = 0;
+  (book ? book.models : []).forEach(function (md) { md.c.forEach(function (cc) {
+    var full = pnorm_(md.b + md.m + cc[0]), short = pnorm_(md.m + cc[0]);
+    var len = (q === full || q === short) ? 999 : (q.slice(-short.length) === short ? short.length : 0);
+    if (len > best) { best = len; hit = md; cap = cc; }
+  }); });
+  if (!hit) {
+    reply_(ev.replyToken, token, '收到您的收購估價 🙏\n' + (mLine ? '機型：' + mLine + '\n' : '') + '\n這款目前沒有建檔收購價，門市看到會直接回覆您～\n可以先拍手機正面、背面和「電池健康度」畫面傳給我們，估價會更準 📷');
+    autoLog_(store.branch, log, '中古機估價（查無機型）', mLine); return;
+  }
+  var rows = [], picks = [];
+  book.groups.forEach(function (g) {
+    var said = ((t.match(new RegExp(g.g + '[:：]\\s*(.+)')) || [])[1] || '').trim();
+    var o = g.o.filter(function (x) { return x[0] === said; })[0] || g.o.filter(function (x) { return pnorm_(said) && pnorm_(x[0]).indexOf(pnorm_(said)) === 0; })[0] || g.o[0];
+    picks.push(o[1]); rows.push([g.g, o[0]]);
+  });
+  var r = buyEstimate_(cap[1], cap[2], picks), title = hit.m + ' ' + cap[0];
+  var line = function (a, b, bold) { return { type: 'box', layout: 'baseline', contents: [{ type: 'text', text: a, size: 'sm', color: '#888888', flex: 3 }, { type: 'text', text: b, size: 'sm', wrap: true, flex: 6, weight: bold ? 'bold' : 'regular' }] }; };
+  var body = [{ type: 'text', text: '參考收購價', size: 'sm', color: '#888888' },
+    { type: 'text', text: r.ask ? '需到店評估' : r.text, size: 'xxl', weight: 'bold', color: '#d7261e', wrap: true },
+    { type: 'separator', margin: 'lg' },
+    { type: 'box', layout: 'vertical', spacing: 'xs', margin: 'lg', contents: rows.map(function (x) { return line(x[0], x[1]); }) },
+    { type: 'text', text: (r.ask ? '這個狀況要師傅看過實機才能報價。' : '') + '實際收購價以到店檢測為準。來店前請先備份資料、登出 iCloud／Google 帳號，並攜帶身分證件。', size: 'xs', color: '#888888', wrap: true, margin: 'xl' }];
+  var phone = String(STORE_PHONE[storeKey_(store)] || '').replace(/[^\d+]/g, '');
+  var bq = ['store=' + storeKey_(store), 'model=' + encodeURIComponent((title.toLowerCase().indexOf(hit.b.toLowerCase()) === 0 ? '' : hit.b + ' ') + title + '（收購估價）')];
+  var btns = [{ type: 'button', style: 'primary', color: '#d7261e', height: 'sm', action: { type: 'uri', label: '📅 預約到店估價', uri: 'https://liff.line.me/' + BOOKING_LIFF_ID + '?' + bq.join('&') } }];
+  if (phone) btns.push({ type: 'button', style: 'secondary', height: 'sm', action: { type: 'uri', label: '📞 打電話給' + store.branch, uri: 'tel:' + phone } });
+  var bubble = { type: 'bubble',
+    header: { type: 'box', layout: 'vertical', backgroundColor: '#16181d', paddingAll: '16px', contents: [
+      { type: 'text', text: '💰 中古機收購估價｜' + store.branch, color: '#ffc928', size: 'sm', weight: 'bold' },
+      { type: 'text', text: title, color: '#ffffff', size: 'lg', weight: 'bold', wrap: true }] },
+    body: { type: 'box', layout: 'vertical', contents: body },
+    footer: { type: 'box', layout: 'vertical', spacing: 'sm', contents: btns } };
+  var ok = reply_(ev.replyToken, token, [{ type: 'flex', altText: '收購估價：' + title + ' ' + r.text, contents: bubble }]);
+  if (!ok) ok = reply_(ev.replyToken, token, '收購估價：' + title + '\n' + rows.map(function (x) { return x[0] + '：' + x[1]; }).join('\n') + '\n參考收購價：' + r.text + '\n（實際以到店檢測為準）');
+  autoLog_(store.branch, log, '中古機估價', title + ' ' + r.text + (ok ? '' : ' 回覆失敗'));
+}
+// 客人想把手機賣給我們（圖文選單送的「中古機」「二手機」交給 LINE 後台關鍵字回覆，這裡不搶）
+function isSellIntent_(raw) {
+  var t = String(raw || '').replace(/\s+/g, '');
+  if (/^(中古機|二手機)$/.test(t) || t.length > 120) return false;
+  return /收購|回收|折抵|舊機換|我要賣|想賣|賣給你|賣掉|收嗎|收不收|收二手|收中古|二手.*估價|舊.*估價|估.*舊/.test(t) && !/維修|修理|換電池|換螢幕|報價單/.test(t);
+}
+function sellLink_(ev, store, token, raw) {
+  var url = BUY_PAGE + '?store=' + storeKey_(store);
+  reply_(ev.replyToken, token, [{ type: 'flex', altText: '中古機收購估價：' + url, contents: { type: 'bubble',
+    body: { type: 'box', layout: 'vertical', spacing: 'sm', contents: [
+      { type: 'text', text: '💰 舊手機收購估價', weight: 'bold', size: 'lg' },
+      { type: 'text', text: '選機型、容量和外觀狀況，馬上看參考收購價，一鍵傳給' + store.branch + '～', size: 'sm', color: '#666666', wrap: true }] },
+    footer: { type: 'box', layout: 'vertical', contents: [{ type: 'button', style: 'primary', color: '#d7261e', action: { type: 'uri', label: '開始估價', uri: url } }] } } }]);
+  autoLog_(store.branch, String(raw).replace(/\s+/g, '').slice(0, 80), '收購估價連結', '');
+}
+// 編輯器執行：建立／檢查「中古機收購」「收購扣款」分頁（看執行紀錄）
+function testBuyback() {
+  CacheService.getScriptCache().remove('bb_v1_n');
+  var r = buybackPublic_();
+  console.log(JSON.stringify({ ok: r.ok, error: r.error, models: (r.models || []).length, groups: (r.groups || []).map(function (g) { return g.g + '(' + g.o.length + ')'; }) }));
+  var m = r.models && r.models[0];
+  if (m) console.log(m.b + ' ' + m.m + ' ' + JSON.stringify(m.c) + ' → 全選預設：' + buyEstimate_(m.c[0][1], m.c[0][2], r.groups.map(function (g) { return g.o[0][1]; })).text);
 }
 
 var STORE_ADDR = { '楠梓店': '高雄市楠梓區楠梓路10號', '德賢店': '高雄市楠梓區德賢路258號' };

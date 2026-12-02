@@ -1,0 +1,159 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="robots" content="noindex, nofollow">
+<link rel="icon" type="image/png" sizes="32x32" href="../care/icon-32.png?v=2">
+<title>舊手機收購估價｜復原者手機維修</title>
+<!-- 中古機收購估價：只從 LINE 給連結（不放官網）。價格讀 GAS ?action=buyback（Google 試算表「中古機收購」「收購扣款」分頁）。
+     calc() 跟 line-webhook.gs 的 buyEstimate_ 是同一套，改這裡要一起改。 -->
+<style>
+:root{--ink:#16181d;--red:#d71920;--mute:#6b7280;--line:#e5e7eb;--bg:#f4f5f7;--green:#06c755}
+*{box-sizing:border-box;margin:0;padding:0;-webkit-tap-highlight-color:transparent}
+body{font-family:"Noto Sans TC","PingFang TC","Microsoft JhengHei",sans-serif;background:var(--bg);color:var(--ink);font-size:15px;line-height:1.6;padding-bottom:150px}
+header{background:var(--ink);color:#fff;padding:16px 18px 14px;border-bottom:4px solid var(--red)}
+header small{display:block;color:#a1a6b0;font-size:12px;letter-spacing:2px}
+header h1{font-size:21px;font-weight:900;letter-spacing:1px;margin-top:2px}
+main{padding:12px;max-width:640px;margin:0 auto}
+.card{background:#fff;border-radius:14px;padding:16px;margin-bottom:12px;border:1px solid var(--line)}
+.card h2{font-size:15px;font-weight:800;margin-bottom:10px;display:flex;align-items:center;gap:8px}
+.card h2::before{content:"";width:4px;height:16px;background:var(--red);border-radius:2px}
+.card h2 small{font-weight:400;color:var(--mute);font-size:12px}
+.chips{display:flex;flex-wrap:wrap;gap:8px}
+.chip{border:1.5px solid var(--line);background:#fff;border-radius:999px;padding:7px 14px;font-size:14px;cursor:pointer;font-family:inherit;color:var(--ink)}
+.chip.on{border-color:var(--red);background:#fff1f1;color:var(--red);font-weight:700}
+select{width:100%;padding:11px 12px;border:1.5px solid var(--line);border-radius:10px;font-size:16px;font-family:inherit;background:#fff;color:var(--ink)}
+.mute{color:var(--mute);font-size:13px}
+.hint{color:var(--mute);font-size:12px;margin-top:6px}
+.bar{position:fixed;left:0;right:0;bottom:0;background:#fff;border-top:1px solid var(--line);padding:12px 16px calc(12px + env(safe-area-inset-bottom));box-shadow:0 -4px 16px rgba(0,0,0,.06)}
+.bar .in{max-width:640px;margin:0 auto;display:flex;align-items:center;gap:12px}
+.bar .p{flex:1;min-width:0}
+.bar .p small{display:block;color:var(--mute);font-size:12px}
+.bar .p b{font-size:22px;font-weight:900;color:var(--red);white-space:nowrap}
+.bar .p b.ask{font-size:17px}
+.btn{display:inline-block;border:0;border-radius:12px;padding:13px 18px;font-size:15px;font-weight:800;font-family:inherit;cursor:pointer;text-decoration:none;text-align:center}
+.btn.line{background:var(--green);color:#fff}
+.btn[disabled]{opacity:.4;pointer-events:none}
+ul{padding-left:20px}li{margin:3px 0}
+.err{background:#fff7ed;border-color:#fed7aa}
+</style>
+</head>
+<body>
+<header><small>復原者手機維修</small><h1>💰 舊手機收購估價</h1></header>
+<main>
+  <div class="card" id="loading"><p class="mute">讀取收購價格中…</p></div>
+  <div id="app" hidden>
+    <div class="card" id="storeCard"><h2>要賣給哪間店</h2><div class="chips" id="stores"></div></div>
+    <div class="card"><h2>品牌</h2><div class="chips" id="brands"></div></div>
+    <div class="card"><h2>型號</h2><select id="model"></select></div>
+    <div class="card"><h2>容量</h2><div class="chips" id="caps"></div></div>
+    <div id="groups"></div>
+    <div class="card">
+      <h2>收購須知</h2>
+      <ul class="mute">
+        <li>網頁價格是參考價，實際收購價以到店檢測為準。</li>
+        <li>來店前請先備份資料，並登出 iCloud／Google 帳號（「尋找」要關閉）。</li>
+        <li>請攜帶身分證件，現場檢測完成、確認價格後付款。</li>
+        <li>找不到你的機型？直接按下面按鈕傳 LINE 問我們。</li>
+      </ul>
+    </div>
+  </div>
+  <div class="card err" id="fail" hidden>
+    <h2>暫時讀不到收購價格</h2>
+    <p class="mute">請直接傳 LINE 告訴我們機型、容量和外觀狀況，門市會回覆您收購價 🙏</p>
+  </div>
+</main>
+<div class="bar"><div class="in">
+  <div class="p"><small id="pl">參考收購價</small><b id="price">—</b></div>
+  <a class="btn line" id="send" href="#" disabled>傳到 LINE 估價</a>
+</div></div>
+<script>
+const GAS = 'https://script.google.com/macros/s/AKfycbxBK7c2Oledgo-jT-kRnueuU8grZxVinuocyp2iLI8u-c5Q94fZSeiemH0UkeAqdjfTlw/exec';
+const STORES = { nanzi: { n: '楠梓店', oa: '826ztlds' }, dexian: { n: '德賢店', oa: '347agrda' } };
+const $ = id => document.getElementById(id);
+const money = n => '$' + Number(n || 0).toLocaleString('en-US');
+const esc = s => String(s).replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
+const S = { store: new URLSearchParams(location.search).get('store'), brand: '', model: null, cap: null, pick: {}, data: null };
+if (!STORES[S.store]) S.store = '';
+
+// 估價計算（line-webhook.gs 的 buyEstimate_ 是同一套）
+function calc(lo, hi, picks) {
+  let pct = 0, amt = 0, ask = false;
+  picks.forEach(v => {
+    v = String(v || '0').trim();
+    if (/評估|洽詢/.test(v)) ask = true;
+    else if (/%$/.test(v)) pct += Number(v.replace(/[^\d.\-]/g, '')) || 0;
+    else amt += Number(v.replace(/[^\d.\-]/g, '')) || 0;
+  });
+  const f = x => Math.max(0, Math.floor((x * (1 - pct / 100) - amt) / 100) * 100);
+  const a = f(lo), b = f(hi);
+  if (ask || !b) return { ask: true, text: '需到店評估' };
+  return { ask: false, text: a === b ? money(a) : money(a) + '～' + money(b) };
+}
+function chips(el, list, cur, onPick) {
+  el.innerHTML = list.map((x, i) => `<button type="button" class="chip${x === cur ? ' on' : ''}" data-i="${i}">${esc(x)}</button>`).join('');
+  el.onclick = e => { const b = e.target.closest('.chip'); if (b) onPick(list[+b.dataset.i]); };
+}
+function draw() {
+  const D = S.data;
+  chips($('stores'), Object.keys(STORES).map(k => STORES[k].n), S.store ? STORES[S.store].n : '', n => { S.store = Object.keys(STORES).find(k => STORES[k].n === n); draw(); });
+  if (D) {
+    const brands = [...new Set(D.models.map(m => m.b))];
+    if (!S.brand) S.brand = brands[0] || '';
+    chips($('brands'), brands, S.brand, b => { S.brand = b; S.model = null; S.cap = null; draw(); });
+    const ms = D.models.filter(m => m.b === S.brand);
+    if (!S.model || !ms.includes(S.model)) { S.model = null; S.cap = null; }
+    $('model').innerHTML = '<option value="">請選擇型號</option>' + ms.map((m, i) => `<option value="${i}"${m === S.model ? ' selected' : ''}>${esc(m.m)}</option>`).join('');
+    $('model').onchange = () => { S.model = ms[+$('model').value] || null; S.cap = S.model && S.model.c.length === 1 ? S.model.c[0] : null; draw(); };
+    const caps = S.model ? S.model.c : [];
+    chips($('caps'), caps.map(c => c[0]), S.cap ? S.cap[0] : '', c => { S.cap = caps.find(x => x[0] === c); draw(); });
+    if (!caps.length) $('caps').innerHTML = '<span class="mute">先選型號</span>';
+    $('groups').innerHTML = D.groups.map((g, gi) => {
+      const cur = S.pick[g.g] || g.o[0][0], note = (g.o.find(o => o[0] === cur) || g.o[0])[2];
+      return `<div class="card"><h2>${esc(g.g)}</h2><div class="chips" data-g="${gi}">` +
+        g.o.map((o, i) => `<button type="button" class="chip${o[0] === cur ? ' on' : ''}" data-i="${i}">${esc(o[0])}</button>`).join('') +
+        `</div>${note ? `<p class="hint">${esc(note)}</p>` : ''}</div>`;
+    }).join('');
+    $('groups').querySelectorAll('.chips').forEach(el => el.onclick = e => {
+      const b = e.target.closest('.chip'); if (!b) return;
+      const g = D.groups[+el.dataset.g]; S.pick[g.g] = g.o[+b.dataset.i][0]; draw();
+    });
+  }
+  // 底部價格與 LINE 按鈕
+  const send = $('send'), st = STORES[S.store];
+  let lines = ['【中古機估價】'], ready = false;
+  if (D && S.model && S.cap) {
+    const picks = D.groups.map(g => g.o.find(o => o[0] === (S.pick[g.g] || g.o[0][0])) || g.o[0]);
+    const r = calc(S.cap[1], S.cap[2], picks.map(o => o[1]));
+    $('price').textContent = r.text; $('price').className = r.ask ? 'ask' : '';
+    lines.push('機型：' + (S.model.m.toLowerCase().startsWith(S.model.b.toLowerCase()) ? '' : S.model.b + ' ') + S.model.m + ' ' + S.cap[0]);
+    D.groups.forEach((g, i) => lines.push(g.g + '：' + picks[i][0]));
+    lines.push('（網頁參考價：' + r.text + '）');
+    ready = true;
+  } else {
+    $('price').textContent = '—'; $('price').className = '';
+    lines = ['你好，我想賣舊手機，請幫我估價：', '機型／容量：', '外觀狀況：'];
+  }
+  $('pl').textContent = !st ? '請先選要賣給哪間店' : (ready ? '參考收購價（' + st.n + '）' : (D ? '選好型號和容量就會顯示' : '直接傳 LINE 詢價'));
+  if (st && (ready || !D)) {
+    send.href = 'https://line.me/R/oaMessage/@' + st.oa + '/?' + encodeURIComponent(lines.join('\n'));
+    send.removeAttribute('disabled');
+  } else { send.href = '#'; send.setAttribute('disabled', ''); }
+  $('storeCard').hidden = !!new URLSearchParams(location.search).get('store') && !!st;
+}
+(async () => {
+  try {
+    const r = await fetch(GAS + '?action=buyback', { cache: 'no-store' }).then(r => r.json());
+    if (!r.ok || !r.models || !r.models.length) throw new Error(r.error || 'empty');
+    S.data = r; $('app').hidden = false;
+  } catch (e) {
+    console.error(e); $('fail').hidden = false;
+    if (!S.store) { $('app').hidden = false; ['brands', 'model', 'caps'].forEach(id => $(id).closest('.card').hidden = true); }
+  }
+  $('loading').hidden = true;
+  draw();
+})();
+</script>
+</body>
+</html>
