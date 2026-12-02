@@ -1705,7 +1705,7 @@ function buyBook_() {
     idx[k].c.push([cap, Math.min(lo, hi), Math.max(lo, hi)]);
   });
   var gi = {};
-  dd.getDataRange().getValues().slice(1).forEach(function (r) {
+  dd.getDataRange().getDisplayValues().slice(1).forEach(function (r) {   // 用顯示值：試算表會把 5% 存成 0.05
     var g = String(r[0]).trim(), o = String(r[1]).trim(); if (!g || !o) return;
     if (!gi[g]) { gi[g] = { g: g, o: [] }; book.groups.push(gi[g]); }
     gi[g].o.push([o, String(r[2]).trim() || '0', String(r[3]).trim()]);
