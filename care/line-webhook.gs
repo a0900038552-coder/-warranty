@@ -1621,7 +1621,8 @@ function onlineQuote_(ev, store, token, userId, raw) {
   var cats = warrantyCats_(), rows = [], codes = [];
   want.slice(0, 6).forEach(function (it) {
     var v = hit.p[it], lines = [];
-    if (Array.isArray(v)) {
+    if (Array.isArray(v) && v[0] && v[1]) lines.push(['參考價', estimate_(hit.brand, v, book.labour).text + '（依零件等級）']);   // 原廠＋副廠都有 → 一個區間（老闆不報最高或最低）
+    else if (Array.isArray(v)) {
       if (v[0]) lines.push(['原廠', PRICE_LABOUR_BRANDS.test(hit.brand) ? money_(v[0]) + '～' + money_(v[0] + book.labour) + '（零件＋工資）' : money_(v[0])]);
       if (v[1]) lines.push(['副廠', money_(v[1])]);
     } else if (typeof v === 'number') lines.push(['價格', money_(v)]);
