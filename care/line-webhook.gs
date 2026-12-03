@@ -185,7 +185,16 @@ function handleEvent_(ev, store, token) {
         quoteAsk_(ev, store, token, userId, qi.item); return;
       }
       var qaw = raw.trim().length <= 30 && !/09\d{8}/.test(raw.replace(/\D/g, '')) && !careWaiting_(userId) && quoteWaiting_(userId);
+      if (qaw && /^\s*其他品牌\s*$/.test(raw)) {   // 確認品牌時按「其他品牌」
+        CacheService.getScriptCache().put('qa_' + userId, JSON.stringify({ item: qaw.item, n: 1 }), QA_WAIT_SEC);
+        reply_(ev.replyToken, token, '好的～請打品牌＋型號，例：OPPO A55、vivo Y36、紅米 Note 13 👇'); return;
+      }
       if (qaw && quoteWaitReply_(ev, store, token, userId, raw, qaw)) return;
+      if (!qaw && raw.trim().length <= 30 && /[a-z0-9]/i.test(raw) && !/09\d{8}/.test(raw.replace(/\D/g, '')) && !careWaiting_(userId) && (lastItem_(userId) || lastModel_(userId))) {
+        // 剛估過價、沒在等型號時直接丟型號（「一樣是A55」「那 S24 呢」）→ 用上次問的項目報價
+        var qb2 = null; try { qb2 = priceBook_(); } catch (e) { console.error(e); }
+        if (qb2 && findPriceModels_(qb2.data[store.branch] || {}, raw).length && quoteWaitReply_(ev, store, token, userId, raw, { item: lastItem_(userId), n: 1 })) return;
+      }
     }
     if (!manual && isUsedShopIntent_(raw)) { reply_(ev.replyToken, token, usedShowcase_(store)); autoLog_(store.branch, raw.replace(/\s+/g, ''), '中古機現貨', ''); return; }
     var text = careNorm_(raw);
@@ -1625,7 +1634,7 @@ function onlineQuote_(ev, store, token, userId, raw) {
     })) });
   });
   var title = hit.brand + ' ' + hit.model;
-  try { c.put('qm_' + userId, title, QA_MODEL_SEC); } catch (e) {}   // 記住型號：接著問「螢幕多少」就不用再問一次
+  try { c.put('qm_' + userId, title, QA_MODEL_SEC); if (want.length === 1) c.put('qi_' + userId, want[0], QA_MODEL_SEC); } catch (e) {}   // 記住型號：接著問「螢幕多少」就不用再問一次
   var q = ['store=' + storeKey_(store), 'model=' + encodeURIComponent(title)];
   if (codes.length) q.push('issue=' + codes.join(','));
   var phone = String(STORE_PHONE[storeKey_(store)] || '').replace(/[^\d+]/g, '');
@@ -1649,6 +1658,22 @@ function onlineQuote_(ev, store, token, userId, raw) {
  */
 var QA_WAIT_SEC = 900;
 var QA_MODEL_SEC = 1800;   // 報過價的型號記 30 分鐘
+function lastItem_(userId) { try { return CacheService.getScriptCache().get('qi_' + userId) || ''; } catch (e) { return ''; } }
+// 品牌判斷：客人有講品牌就只留那個牌子；沒講品牌、型號又只是代號（A55、S24）→ 先確認是不是這個牌子（OPPO 也有 A55）
+var QA_BRANDS = ['samsung', 'oppo', 'vivo', 'realme', 'asus', 'sony', 'xiaomi', 'redmi', 'poco', 'google', 'pixel', 'iphone', 'apple', 'ipad', 'motorola', 'nokia', 'htc', 'huawei', 'honor', 'nothing', 'galaxy'];
+function qaBrandText_(text) {
+  var s = String(text || '');
+  QA_BRAND_ALIAS.forEach(function (a) { s = s.replace(a[0], a[1]); });
+  return s.toLowerCase().replace(/apple/g, 'iphone').replace(/galaxy/g, 'samsung galaxy');
+}
+function qaMentionedBrands_(text) { var t = qaBrandText_(text); return QA_BRANDS.filter(function (b) { return t.indexOf(b) >= 0 && b !== 'apple'; }); }
+function qaHitHasBrand_(hit, brands) { var h = (hit.brand + ' ' + hit.model).toLowerCase(); return brands.some(function (b) { return h.indexOf(b) >= 0; }); }
+function qaBrandConfirmed_(text, hit) {
+  var brands = qaMentionedBrands_(text);
+  if (brands.length) return qaHitHasBrand_(hit, brands);
+  var series = (String(hit.model).match(/^[a-z]{3,}/i) || [''])[0].toLowerCase();   // Reno、Pixel、Redmi、Xperia 這種系列名本身就看得出牌子
+  return !!series && series !== 'galaxy' && pnorm_(text).indexOf(series) >= 0;
+}
 function lastModel_(userId) { try { return CacheService.getScriptCache().get('qm_' + userId) || ''; } catch (e) { return ''; } }
 var QA_ITEMS = [[/^(換|更換)?電池(更換|維修)?(多少錢|價格|報價|費用)?[?？]?$/, '電池'], [/^(換|更換)?(螢幕|液晶|面板|屏幕)(更換|維修|破了|破裂)?(多少錢|價格|報價|費用)?[?？]?$/, '螢幕'],
   [/^(充電孔|尾插|充電口)(維修|更換)?(多少錢|價格|報價|費用)?[?？]?$/, '充電孔'], [/^(後)?鏡頭(維修|更換)?(多少錢|價格|報價|費用)?[?？]?$/, '後鏡頭'],
@@ -1682,6 +1707,7 @@ function quoteAskItem_(text) {
 }
 function quoteAsk_(ev, store, token, userId, item) {
   CacheService.getScriptCache().put('qa_' + userId, JSON.stringify({ item: item, n: 0 }), QA_WAIT_SEC);
+  CacheService.getScriptCache().put('qi_' + userId, item, QA_MODEL_SEC);
   reply_(ev.replyToken, token, (QA_EMOJI[item] || '🔧') + ' ' + item + '維修報價\n\n請直接輸入您的手機型號，我馬上告訴您參考價 👇\n例：A55、三星 S24、Reno12、Pixel 8\n\n（不知道型號：手機「設定 →關於手機」可以看到）');
   autoLog_(store.branch, item, 'LINE估價：問型號', '');
 }
@@ -1705,11 +1731,15 @@ function findPriceModels_(data, text, strip) {
   var out = /^\d+$/.test(q) ? exact.concat(tail) : (exact.length ? exact : tail);   // 只打數字（「15」）→ 各牌都列出來讓客人點
   if (!out.length && !strip) {
     var q2 = s.replace(/^\s*(samsung|galaxy|oppo|vivo|realme|asus|sony|xiaomi|apple|google|motorola|nokia|htc)\s*/i, '');   // 「三星 A55」「OPPO Reno12」→ 拿掉品牌再找一次
-    if (q2 !== s) { out = findPriceModels_(data, q2, true); if (out.length) return out; }
+    if (q2 !== s) out = findPriceModels_(data, q2, true);
     var tok = s.match(/[a-z][a-z0-9 +]*\d[a-z0-9 +]*|\d+[a-z0-9 +]*/i);   // 夾在句子裡的型號（「一樣是a55喔」「我手機是 Reno 12 F 的」）
-    if (tok && tok[0].trim() !== s.trim()) { out = findPriceModels_(data, tok[0], true); if (out.length) return out; }
+    if (!out.length && tok && tok[0].trim() !== s.trim()) out = findPriceModels_(data, tok[0], true);
     var tok2 = s.match(/[a-z]*\d[a-z0-9+]*(\s*(ultra|pro|plus|max|lite|fe|[a-z]))?/i);   // 「samsung a55」→「a55」
-    if (tok2 && (!tok || tok2[0] !== tok[0])) return findPriceModels_(data, tok2[0], true);
+    if (!out.length && tok2 && (!tok || tok2[0] !== tok[0])) out = findPriceModels_(data, tok2[0], true);
+  }
+  if (!strip) {   // 客人講了牌子（「OPPO A55」）→ 別的牌子的同名型號不算
+    var mb = qaMentionedBrands_(text);
+    if (mb.length) out = out.filter(function (h) { return qaHitHasBrand_(h, mb); });
   }
   return out.slice(0, 5);
 }
@@ -1722,6 +1752,15 @@ function quoteWaitReply_(ev, store, token, userId, raw, w) {
   }
   try { book = priceBook_(); } catch (e) { console.error(e); c.remove('qa_' + userId); return false; }
   var hits = findPriceModels_(book.data[store.branch] || {}, raw);
+  if (hits.length === 1 && lm !== hits[0].brand + ' ' + hits[0].model && !qaBrandConfirmed_(raw, hits[0])) {   // 「A55」沒講牌子 → 問是不是三星（OPPO 也有 A55）
+    var h1 = hits[0], b1 = h1.brand.split(/[／\/]/)[0], l1 = pnorm_(h1.model).indexOf(pnorm_(b1)) === 0 ? h1.model : b1 + ' ' + h1.model;
+    c.put('qa_' + userId, JSON.stringify({ item: w.item, n: 1 }), QA_WAIT_SEC);
+    reply_(ev.replyToken, token, [{ type: 'text', text: '請問是 ' + l1 + ' 嗎？\n不是的話請打品牌＋型號（例：OPPO A55）👇', quickReply: { items: [
+      { type: 'action', action: { type: 'message', label: (l1.length > 20 ? h1.model : l1).slice(0, 20), text: '【線上估價】\n機型：' + h1.brand + ' ' + h1.model + '\n項目：' + w.item } },
+      { type: 'action', action: { type: 'message', label: '其他品牌', text: '其他品牌' } }] } }]);
+    autoLog_(store.branch, raw.slice(0, 40), 'LINE估價：確認品牌', l1);
+    return true;
+  }
   if (hits.length === 1) {
     c.remove('qa_' + userId);
     onlineQuote_(ev, store, token, userId, '【線上估價】\n機型：' + hits[0].brand + ' ' + hits[0].model + '\n項目：' + w.item);
