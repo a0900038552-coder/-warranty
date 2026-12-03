@@ -174,8 +174,14 @@ function handleEvent_(ev, store, token) {
     try { rememberChat_(userId, store, token); } catch (e) { console.error(e); }   // 記下最近傳訊的客人（給「手動 名字」用）
     var manual = isManual_(userId);   // 店員已接手（私訊機器人「手動 名字」）→ 下面猜意思的自動回覆都不回
     if (!manual) {   // LINE 內直接估價：「電池」→ 問型號 → 報價卡（見 quoteAsk_）
-      var qaItem = quoteAskItem_(raw);
-      if (qaItem) { quoteAsk_(ev, store, token, userId, qaItem); return; }
+      var qi = quoteIntent_(raw);
+      if (qi) {
+        if (qi.rest) {   // 「A55換電池多少」→ 型號對得到就直接回報價卡
+          var qb = null; try { qb = priceBook_(); } catch (e) { console.error(e); }
+          if (qb && findPriceModels_(qb.data[store.branch] || {}, qi.rest).length && quoteWaitReply_(ev, store, token, userId, qi.rest, { item: qi.item, n: 0 })) return;
+        }
+        quoteAsk_(ev, store, token, userId, qi.item); return;
+      }
       var qaw = raw.trim().length <= 30 && !/09\d{8}/.test(raw.replace(/\D/g, '')) && !careWaiting_(userId) && quoteWaiting_(userId);
       if (qaw && quoteWaitReply_(ev, store, token, userId, raw, qaw)) return;
     }
@@ -1646,6 +1652,24 @@ var QA_ITEMS = [[/^(換|更換)?電池(更換|維修)?(多少錢|價格|報價|�
   [/^(電池)?(膨脹|耗電|耗電快|掉電快|很耗電|充不飽|不耐用|電池不耐用|老化|電池老化)了?$|^(iphone|蘋果)?換電池$/, '電池']];
 var QA_EMOJI = { '電池': '🔋', '螢幕': '📱', '充電孔': '🔌', '後鏡頭': '📷' };
 var QA_BRAND_ALIAS = [[/三星/g, 'samsung '], [/華碩/g, 'asus '], [/紅米/g, 'redmi '], [/小米/g, 'xiaomi '], [/谷歌/g, 'google '], [/索尼/g, 'sony '], [/蘋果/g, 'iphone ']];
+// 口語問法（「有更換電池嗎」「換螢幕多少」「A55換電池多少錢」）：拿掉客套／問句字，剩下「項目」或「項目＋型號」就算
+var QA_FILLER = /(你好|您好|哈囉|請問|想問|問一下|想要|請|有沒有|有|可以|可否|能不能|能|嗎|呢|吧|喔|哦|要|想|我|的|一下|多少錢|多少|幾錢|價格|價錢|報價|費用|怎麼算|怎麼辦|大概|大約|約|更換|換|維修|修理|修|破了|破掉|壞掉|壞了|了|[?？!！~～。，,、])/g;
+var QA_ITEM_WORD = /(電池|螢幕|液晶|面板|屏幕|充電孔|尾插|充電口|後?鏡頭)/;
+function quoteIntent_(text) {
+  var t = String(text || '').replace(/\s+/g, '').toLowerCase();
+  if (!t || t.length > 30) return null;
+  var item = quoteAskItem_(t);
+  if (item) return { item: item, rest: '' };
+  var n = t.replace(QA_FILLER, ''), m = n.match(QA_ITEM_WORD);
+  item = quoteAskItem_(n);
+  if (item) return { item: item, rest: '' };
+  if (!m) return null;
+  var rest = n.replace(m[0], '');
+  item = quoteAskItem_(m[0]);
+  if (!rest) return { item: item, rest: '' };
+  if (/[a-z0-9]/.test(rest) && rest.length <= 20) return { item: item, rest: rest };   // 可能帶型號
+  return null;
+}
 function quoteAskItem_(text) {
   var t = String(text || '').replace(/\s+/g, '').toLowerCase();
   for (var i = 0; i < QA_ITEMS.length; i++) if (QA_ITEMS[i][0].test(t)) return QA_ITEMS[i][1];
