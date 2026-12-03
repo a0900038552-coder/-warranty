@@ -180,6 +180,8 @@ function handleEvent_(ev, store, token) {
           var qb = null; try { qb = priceBook_(); } catch (e) { console.error(e); }
           if (qb && findPriceModels_(qb.data[store.branch] || {}, qi.rest).length && quoteWaitReply_(ev, store, token, userId, qi.rest, { item: qi.item, n: 0 })) return;
         }
+        var lm = lastModel_(userId);   // 剛報過價（例：A55 電池）→ 接著問「螢幕多少呢」直接用同一支
+        if (lm && !qi.rest) { onlineQuote_(ev, store, token, userId, '【線上估價】\n機型：' + lm + '\n項目：' + qi.item); return; }
         quoteAsk_(ev, store, token, userId, qi.item); return;
       }
       var qaw = raw.trim().length <= 30 && !/09\d{8}/.test(raw.replace(/\D/g, '')) && !careWaiting_(userId) && quoteWaiting_(userId);
@@ -1623,6 +1625,7 @@ function onlineQuote_(ev, store, token, userId, raw) {
     })) });
   });
   var title = hit.brand + ' ' + hit.model;
+  try { c.put('qm_' + userId, title, QA_MODEL_SEC); } catch (e) {}   // 記住型號：接著問「螢幕多少」就不用再問一次
   var q = ['store=' + storeKey_(store), 'model=' + encodeURIComponent(title)];
   if (codes.length) q.push('issue=' + codes.join(','));
   var phone = String(STORE_PHONE[storeKey_(store)] || '').replace(/[^\d+]/g, '');
@@ -1645,6 +1648,8 @@ function onlineQuote_(ev, store, token, userId, raw) {
  * ⚠️ LINE 後台的「電池」「螢幕」關鍵字自動回應要關掉，Cloudflare Worker 的 gasHandles() 也要讓這些訊息給 GAS
  */
 var QA_WAIT_SEC = 900;
+var QA_MODEL_SEC = 1800;   // 報過價的型號記 30 分鐘
+function lastModel_(userId) { try { return CacheService.getScriptCache().get('qm_' + userId) || ''; } catch (e) { return ''; } }
 var QA_ITEMS = [[/^(換|更換)?電池(更換|維修)?(多少錢|價格|報價|費用)?[?？]?$/, '電池'], [/^(換|更換)?(螢幕|液晶|面板|屏幕)(更換|維修|破了|破裂)?(多少錢|價格|報價|費用)?[?？]?$/, '螢幕'],
   [/^(充電孔|尾插|充電口)(維修|更換)?(多少錢|價格|報價|費用)?[?？]?$/, '充電孔'], [/^(後)?鏡頭(維修|更換)?(多少錢|價格|報價|費用)?[?？]?$/, '後鏡頭'],
   // 原本 LINE 後台「螢幕」「電池」關鍵字回應的其他說法（後台那兩則已停用，改由這裡問型號）
@@ -1687,7 +1692,7 @@ function quoteWaiting_(userId) {
 function findPriceModels_(data, text, strip) {
   var s = String(text || '');
   QA_BRAND_ALIAS.forEach(function (a) { s = s.replace(a[0], a[1]); });
-  var q = pnorm_(s.replace(/(手機|的|我|是|型號|換|電池|螢幕|多少錢|請問|[?？!！。，,])/g, ''));
+  var q = pnorm_(s.replace(/(一樣是|一樣的|一樣|同一支|同支|也是|這支|那支|手機|型號|機型|我的|用的|的|我|是|換|電池|螢幕|充電孔|尾插|鏡頭|多少錢|多少|請問|呢|喔|哦|啦|[?？!！。，,~～])/g, ''));
   if (q.length < 2) return [];
   var exact = [], tail = [];
   Object.keys(data).forEach(function (b) { Object.keys(data[b]).forEach(function (m) {
@@ -1698,14 +1703,23 @@ function findPriceModels_(data, text, strip) {
     else if (q.length > mm.length && q.slice(-mm.length) === mm && mm.length >= 3) tail.push(hit);
   }); });
   var out = /^\d+$/.test(q) ? exact.concat(tail) : (exact.length ? exact : tail);   // 只打數字（「15」）→ 各牌都列出來讓客人點
-  if (!out.length && !strip) {   // 「三星 A55」「OPPO Reno12」→ 拿掉品牌再找一次
-    var q2 = s.replace(/^\s*(samsung|galaxy|oppo|vivo|realme|asus|sony|xiaomi|apple|google|motorola|nokia|htc)\s*/i, '');
-    if (q2 !== s) return findPriceModels_(data, q2, true);
+  if (!out.length && !strip) {
+    var q2 = s.replace(/^\s*(samsung|galaxy|oppo|vivo|realme|asus|sony|xiaomi|apple|google|motorola|nokia|htc)\s*/i, '');   // 「三星 A55」「OPPO Reno12」→ 拿掉品牌再找一次
+    if (q2 !== s) { out = findPriceModels_(data, q2, true); if (out.length) return out; }
+    var tok = s.match(/[a-z][a-z0-9 +]*\d[a-z0-9 +]*|\d+[a-z0-9 +]*/i);   // 夾在句子裡的型號（「一樣是a55喔」「我手機是 Reno 12 F 的」）
+    if (tok && tok[0].trim() !== s.trim()) { out = findPriceModels_(data, tok[0], true); if (out.length) return out; }
+    var tok2 = s.match(/[a-z]*\d[a-z0-9+]*(\s*(ultra|pro|plus|max|lite|fe|[a-z]))?/i);   // 「samsung a55」→「a55」
+    if (tok2 && (!tok || tok2[0] !== tok[0])) return findPriceModels_(data, tok2[0], true);
   }
   return out.slice(0, 5);
 }
 function quoteWaitReply_(ev, store, token, userId, raw, w) {
-  var c = CacheService.getScriptCache(), book;
+  var c = CacheService.getScriptCache(), book, lm = lastModel_(userId);
+  if (lm && /^\s*(一樣|同一支|同支|同一隻|同一台|跟剛剛一樣|剛剛那支)/.test(raw)) {   // 「一樣」「同一支」→ 剛報過價的型號
+    c.remove('qa_' + userId);
+    onlineQuote_(ev, store, token, userId, '【線上估價】\n機型：' + lm + '\n項目：' + w.item);
+    return true;
+  }
   try { book = priceBook_(); } catch (e) { console.error(e); c.remove('qa_' + userId); return false; }
   var hits = findPriceModels_(book.data[store.branch] || {}, raw);
   if (hits.length === 1) {
