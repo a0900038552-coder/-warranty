@@ -858,7 +858,7 @@ function accessoryCarousel_(k) {
  */
 function isUsedShopIntent_(raw) {
   var t = String(raw || '').replace(/\s+/g, '');
-  if (/^(中古機|二手機)$/.test(t)) return false;   // 圖文選單「二手收購」按鈕送出的字，交給原本的收購回覆
+  if (/^(中古機|二手機|二手)$/.test(t)) return true;   // 圖文選單「中古機／二手機」按鈕送出的字 → 跳中古機現貨卡片（老闆 2026-12-03 指定）
   if (/收購|回收|估價|折抵|舊機換|我要賣|想賣|賣給|賣掉|收嗎|收不收|收二手|收中古/.test(t)) return false;   // 客人要賣給我們，不是要買
   if (/^(看)?(中古機|二手機)(現貨|庫存|有哪些)$/.test(t)) return true;
   return /中古|二手|福利機|整新機/.test(t) && /買|賣|有|看|挑|推薦|庫存|現貨|哪些|什麼|價|款|機型|預算/.test(t);
