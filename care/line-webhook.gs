@@ -173,6 +173,12 @@ function handleEvent_(ev, store, token) {
     if (/^\s*【線上估價】/.test(raw)) { onlineQuote_(ev, store, token, userId, raw); return; }   // 官網查價頁傳來的估價（見 onlineQuote_）
     try { rememberChat_(userId, store, token); } catch (e) { console.error(e); }   // 記下最近傳訊的客人（給「手動 名字」用）
     var manual = isManual_(userId);   // 店員已接手（私訊機器人「手動 名字」）→ 下面猜意思的自動回覆都不回
+    if (!manual) {   // LINE 內直接估價：「電池」→ 問型號 → 報價卡（見 quoteAsk_）
+      var qaItem = quoteAskItem_(raw);
+      if (qaItem) { quoteAsk_(ev, store, token, userId, qaItem); return; }
+      var qaw = raw.trim().length <= 30 && !/09\d{8}/.test(raw.replace(/\D/g, '')) && !careWaiting_(userId) && quoteWaiting_(userId);
+      if (qaw && quoteWaitReply_(ev, store, token, userId, raw, qaw)) return;
+    }
     if (!manual && isUsedShopIntent_(raw)) { reply_(ev.replyToken, token, usedShowcase_(store)); autoLog_(store.branch, raw.replace(/\s+/g, ''), '中古機現貨', ''); return; }
     var text = careNorm_(raw);
     // 只有「單獨一支手機號碼」或「CARE+ 手機號碼」才登錄；
@@ -1625,6 +1631,83 @@ function onlineQuote_(ev, store, token, userId, raw) {
   var ok = reply_(ev.replyToken, token, [{ type: 'flex', altText: '線上估價：' + title, contents: bubble }]);
   if (!ok) ok = reply_(ev.replyToken, token, '線上估價：' + title + '\n' + want.map(function (it) { return it + ' ' + estimate_(hit.brand, hit.p[it], book.labour).text; }).join('\n') + '\n（參考價，實際以到店檢測為準）');
   autoLog_(store.branch, t.replace(/\s+/g, ' ').slice(0, 80), '線上估價', title + ' ' + want.join('、') + (ok ? '' : ' 回覆失敗'));
+}
+/* ───────── LINE 內直接估價：客人打「電池」→ 問型號 → 回報價卡（楠梓、德賢）─────────
+ * 1. 客人只打「電池／換電池／螢幕／充電孔／尾插／鏡頭…」（可加「多少錢」）→ 回「請輸入型號」，記住項目 15 分鐘（快取 qa_<userId>）
+ * 2. 15 分鐘內客人打型號（例：A55、三星 A55、Reno12）→ 找到一款就直接回報價卡（同 onlineQuote_）；
+ *    像「15」這種有好幾款對得上 → 給最多 4 個按鈕讓客人點；找不到 → 請他再打一次，第二次還找不到就交給店員
+ * ⚠️ LINE 後台的「電池」「螢幕」關鍵字自動回應要關掉，Cloudflare Worker 的 gasHandles() 也要讓這些訊息給 GAS
+ */
+var QA_WAIT_SEC = 900;
+var QA_ITEMS = [[/^(換|更換)?電池(更換|維修)?(多少錢|價格|報價|費用)?[?？]?$/, '電池'], [/^(換|更換)?(螢幕|液晶|面板)(更換|維修|破了|破裂)?(多少錢|價格|報價|費用)?[?？]?$/, '螢幕'],
+  [/^(充電孔|尾插|充電口)(維修|更換)?(多少錢|價格|報價|費用)?[?？]?$/, '充電孔'], [/^(後)?鏡頭(維修|更換)?(多少錢|價格|報價|費用)?[?？]?$/, '後鏡頭']];
+var QA_EMOJI = { '電池': '🔋', '螢幕': '📱', '充電孔': '🔌', '後鏡頭': '📷' };
+var QA_BRAND_ALIAS = [[/三星/g, 'samsung '], [/華碩/g, 'asus '], [/紅米/g, 'redmi '], [/小米/g, 'xiaomi '], [/谷歌/g, 'google '], [/索尼/g, 'sony '], [/蘋果/g, 'iphone ']];
+function quoteAskItem_(text) {
+  var t = String(text || '').replace(/\s+/g, '');
+  for (var i = 0; i < QA_ITEMS.length; i++) if (QA_ITEMS[i][0].test(t)) return QA_ITEMS[i][1];
+  return '';
+}
+function quoteAsk_(ev, store, token, userId, item) {
+  CacheService.getScriptCache().put('qa_' + userId, JSON.stringify({ item: item, n: 0 }), QA_WAIT_SEC);
+  reply_(ev.replyToken, token, (QA_EMOJI[item] || '🔧') + ' ' + item + '維修報價\n\n請直接輸入您的手機型號，我馬上告訴您參考價 👇\n例：A55、三星 S24、Reno12、Pixel 8\n\n（不知道型號：手機「設定 →關於手機」可以看到）');
+  autoLog_(store.branch, item, 'LINE估價：問型號', '');
+}
+function quoteWaiting_(userId) {
+  try { return JSON.parse(CacheService.getScriptCache().get('qa_' + userId) || 'null'); } catch (e) { return null; }
+}
+// 型號寬鬆比對：完整相同 > 型號結尾相同（「A55」對到 Galaxy A55）；回傳最多 4 款候選
+function findPriceModels_(data, text, strip) {
+  var s = String(text || '');
+  QA_BRAND_ALIAS.forEach(function (a) { s = s.replace(a[0], a[1]); });
+  var q = pnorm_(s.replace(/(手機|的|我|是|型號|換|電池|螢幕|多少錢|請問|[?？!！。，,])/g, ''));
+  if (q.length < 2) return [];
+  var exact = [], tail = [];
+  Object.keys(data).forEach(function (b) { Object.keys(data[b]).forEach(function (m) {
+    var full = pnorm_(b + m), mm = pnorm_(m), hit = { brand: b, model: m, p: data[b][m].p };
+    if (q === full || q === mm || q === pnorm_(b.split(/[／\/]/)[0] + m)) exact.push(hit);
+    else if (/^\d+$/.test(q)) { if (new RegExp('[\\s　]' + q + '$').test(m)) tail.push(hit); }   // 「15」只對「iPhone 15」「Xiaomi 15」這種，不對 A15
+    else if (mm.slice(-q.length) === q && /^[^\d]/.test(mm.slice(-q.length - 1) || 'x')) tail.push(hit);   // 「s24」對到 galaxys24，但「4」不會對到 s24
+    else if (q.length > mm.length && q.slice(-mm.length) === mm && mm.length >= 3) tail.push(hit);
+  }); });
+  var out = /^\d+$/.test(q) ? exact.concat(tail) : (exact.length ? exact : tail);   // 只打數字（「15」）→ 各牌都列出來讓客人點
+  if (!out.length && !strip) {   // 「三星 A55」「OPPO Reno12」→ 拿掉品牌再找一次
+    var q2 = s.replace(/^\s*(samsung|galaxy|oppo|vivo|realme|asus|sony|xiaomi|apple|google|motorola|nokia|htc)\s*/i, '');
+    if (q2 !== s) return findPriceModels_(data, q2, true);
+  }
+  return out.slice(0, 5);
+}
+function quoteWaitReply_(ev, store, token, userId, raw, w) {
+  var c = CacheService.getScriptCache(), book;
+  try { book = priceBook_(); } catch (e) { console.error(e); c.remove('qa_' + userId); return false; }
+  var hits = findPriceModels_(book.data[store.branch] || {}, raw);
+  if (hits.length === 1) {
+    c.remove('qa_' + userId);
+    onlineQuote_(ev, store, token, userId, '【線上估價】\n機型：' + hits[0].brand + ' ' + hits[0].model + '\n項目：' + w.item);
+    return true;
+  }
+  if (hits.length > 1) {
+    var items = hits.slice(0, 4).map(function (h) {
+      var b0 = h.brand.split(/[／\/]/)[0], label = pnorm_(h.model).indexOf(pnorm_(b0)) === 0 ? h.model : b0 + ' ' + h.model;
+      label = label.length > 20 ? h.model.slice(0, 20) : label;
+      return { type: 'action', action: { type: 'message', label: label, text: '【線上估價】\n機型：' + h.brand + ' ' + h.model + '\n項目：' + w.item } };
+    });
+    c.remove('qa_' + userId);
+    reply_(ev.replyToken, token, [{ type: 'text', text: '請問是哪一款呢？點下面的按鈕 👇', quickReply: { items: items } }]);
+    autoLog_(store.branch, raw.slice(0, 40), 'LINE估價：多款', hits.length + '');
+    return true;
+  }
+  if (!/[a-z0-9]/i.test(raw)) return false;   // 沒有英文數字（「謝謝」「好」）不像型號 → 照一般訊息處理
+  if (w.n >= 1) {   // 第二次還找不到 → 交給店員
+    c.remove('qa_' + userId);
+    reply_(ev.replyToken, token, '收到～「' + raw.trim().slice(0, 30) + '」這款我們還沒有建檔價格，師傅看到會直接回覆您' + w.item + '報價 🙏');
+    autoLog_(store.branch, raw.slice(0, 40), 'LINE估價：找不到（交店員）', w.item);
+    return true;
+  }
+  c.put('qa_' + userId, JSON.stringify({ item: w.item, n: 1 }), QA_WAIT_SEC);
+  reply_(ev.replyToken, token, '找不到「' + raw.trim().slice(0, 30) + '」這個型號 🤔\n請再輸入一次，例：A55、S24 Ultra、Reno12 F\n（或直接描述狀況，師傅會回覆您）');
+  autoLog_(store.branch, raw.slice(0, 40), 'LINE估價：找不到', w.item);
+  return true;
 }
 // 編輯器執行：檢查價目表讀不讀得到（看執行紀錄）
 function testPrices() {
