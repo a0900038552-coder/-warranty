@@ -296,7 +296,7 @@ import { reportLogin } from './guard.js?v=20261116';
 import { cachedDocs } from './cache.js?v=20261117';
 import { requirePin, homeBranch } from './pin.js?v=20261118';
 import { ask, askText } from './ask.js?v=20261116';
-import { checkPhone, fillWatch, addWatch, badgeHtml } from './watch.js?v=20261121';
+import { checkPhone, fillWatch, addWatch, badgeHtml, watchKey } from './watch.js?v=20261121';
 import { getAuth, onAuthStateChanged, signInWithEmailAndPassword, signOut }
   from "https://www.gstatic.com/firebasejs/10.12.2/firebase-auth.js";
 import { initializeFirestore, persistentLocalCache, persistentMultipleTabManager, collection, doc, setDoc, updateDoc, deleteDoc, onSnapshot, writeBatch, query, where, getDocs, getCountFromServer, limit, orderBy }
@@ -1158,7 +1158,17 @@ $('pbAdd').onclick = () => {
     if (slot) q('pb-time').value = '';
   };
   q('pb-time').oninput = () => { if (q('pb-time').value) { slot = ''; m.querySelectorAll('#pb-slots span').forEach(x => x.classList.remove('on')); } };
-  q('pb-phone').onchange = async () => { q('pb-watch').innerHTML = badgeHtml(await checkPhone(db, q('pb-phone').value)); };
+  // 注意客人：電話一打滿 10 碼就馬上查（不用等離開欄位），有紀錄就跳 ⚠️ 並列出最近幾筆
+  const pbWatch = async () => {
+    const el = q('pb-phone'), box = q('pb-watch'), v = el.value;
+    if (!watchKey(v)) { box.innerHTML = ''; el.style.borderColor = ''; return; }
+    const w = await checkPhone(db, v);
+    if (q('pb-phone').value !== v) return;   // 查的時候又改了號碼，就不要蓋掉
+    el.style.borderColor = w ? '#dc2626' : '';
+    box.innerHTML = w ? `<div style="margin-top:6px;padding:8px 10px;background:#fef2f2;border:1px solid #fca5a5;border-radius:8px;color:#b91c1c;font-size:13px;line-height:1.5">${badgeHtml(w)} <b>注意客人，請特別留意</b>`
+      + (w.entries || []).slice(-3).reverse().map(e => `<div>・${esc(e.date || '')} ${esc(e.branch || '')} ${esc(e.type || '')}${e.note ? '：' + esc(e.note) : ''}</div>`).join('') + '</div>' : '';
+  };
+  q('pb-phone').oninput = pbWatch; q('pb-phone').onchange = pbWatch;
   q('pb-no').onclick = () => m.remove();
   q('pb-ok').onclick = async () => {
     const phone = q('pb-phone').value.replace(/\D/g, '').replace(/^886/, '0').replace(/^9(\d{8})$/, '09$1');
