@@ -15,6 +15,7 @@ Google Apps Script，一支程式處理所有 LINE 事件。**改完要手動貼
 | `POST ?action=resv` | `resvAction_` | 庫存頁處理保留（收到訂金／取消／已取機）→ 通知客人 |
 | `POST ?action=orderSubmit` | `orderSubmit_` | `booking/order.html` 送出預約看機 → 建 `reservations`（加鎖，同一台不會被兩人同時訂走） |
 | `GET ?action=blocks&store=` | `blocksFor_` | LIFF 預約表單讀不開放時段 |
+| `GET ?action=manualCheck&u=` | `isManual_` | Cloudflare 小幫手在問 Gemini／關鍵字表前先問：這位客人是不是「停用回覆」中 |
 | `GET ?action=orderGet&t=` | `orderGet_` | 訂單頁資料（商品、驗機表、IMEI 只顯示末 4 碼） |
 | `GET ?action=orderView&k=` | `orderView_` | 查看訂單／PDF |
 | `GET ?action=ics&k=` | `visitIcs_` | 預約看機的行事曆檔 |
@@ -35,7 +36,8 @@ Google Apps Script，一支程式處理所有 LINE 事件。**改完要手動貼
 - **封鎖／加回好友**：`handleEvent_` 的 unfollow/follow → `line_users.status`
 - **預約**：LIFF 送出的文字 → `isBookingIntent_` / `handleBooking_`（寫 `bookings` ＋試算表）；客人接受改時間 → `acceptProposal_`
 - **📞 電話預約**：老闆／店員私訊復原者Ai機器人「電話預約 德賢 王先生 0912345678 iPhone 15 換電池 11/28 15:00 備註:先報價」→ `parsePhoneBooking_` 解析（也吃 LIFF 那種「姓名：」分行格式；只打「電話預約」回格式說明）→ `createPhoneBooking_`（寫 `bookings`＋試算表、查注意客人）→ 回確認＋「取消這筆」（`取消電話預約 #id` → `cancelPhoneBookingBot_`）。缺分店會給「楠梓店／德賢店」按鈕重送。員工按確認／婉拒／轉店時 `staffAction_` 看到沒有 `lineUserId` 就不推播；改時間用 `type: 'reschedule'`
-- **🙋 手動聊天（店員接手）**：LINE 後台的「手動聊天」webhook 收不到，所以改用指令：老闆／店員私訊復原者Ai機器人「手動」（列最近傳訊的客人）、「手動 王小明」或「手動 編號」→ 這位客人 `MANUAL_MIN`（20）分鐘內（時間到自動恢復），`handleEvent_` 不回關鍵字自動回覆、預約判讀、中古機現貨、保固說明；客人按的按鈕、LIFF 預約、訂單、綁定電話照常。「自動 王小明」／「自動 全部」恢復，「手動名單」查看。代號：「停用回覆」＝手動、「開啟回覆」＝自動、「停單」＝手動名單（例：停用回覆 王小明、開啟回覆 全部）。→ `manualCmd_`、`isManual_`、`rememberChat_`（最近客人存快取 `recent_chat` 6 小時）
+- **🙋 手動聊天（店員接手）**：LINE 後台的「手動聊天」webhook 收不到，所以改用指令：老闆／店員私訊復原者Ai機器人「手動」（列最近傳訊的客人）、「手動 王小明」或「手動 編號」→ 這位客人 `MANUAL_MIN`（20）分鐘內（時間到自動恢復），`handleEvent_` 不回關鍵字自動回覆、預約判讀、中古機現貨、保固說明；客人按的按鈕、LIFF 預約、訂單、綁定電話照常。「自動 王小明」／「自動 全部」恢復，「手動名單」查看。代號：「停用回覆」＝手動、「開啟回覆」＝自動、「停單」＝手動名單（例：停用回覆 王小明、開啟回覆 全部）。暫停中客人傳完整一句「看中古機現貨／中古機現貨／二手機現貨」仍會跳中古機卡片，一次暫停最多一次（`manualUsedOnce_`，記在 `MANUAL_CHAT[userId].used`）。
+- **📋 選單按鈕**：老闆／店員私訊機器人「選單」（列最近客人）、「選單 王小明」或「選單 編號」→ 用客人那間店的官方帳號 Push 一則訊息，附 Quick Reply：📅 立即預約（LIFF）、📱 看中古機現貨、📞 打電話（`menuCmd_`）。每次用 1 則 LINE 每月訊息額度→ `manualCmd_`、`isManual_`、`rememberChat_`（最近客人存快取 `recent_chat` 6 小時）
 - **中古機收購估價**：客人在 `sell/?store=` 選好傳「【中古機估價】機型：…／外觀：…」→ `buyQuote_` 依試算表重新計算（`buyEstimate_`：良品價 ×(1−%) − 元，無條件捨去到百位；任一選項填「到店評估」就不給價）→ 回 Flex 估價卡＋📅 預約到店估價。客人說「收購／想賣／舊機折抵」等而自動回覆分頁沒對到 → `isSellIntent_` → `sellLink_` 回估價頁連結（圖文選單送的「中古機」「二手機」仍交給 LINE 後台關鍵字）。編輯器執行 `testBuyback` 可建立／檢查分頁。
 - **報價機器人**：`parseQuoteLines_`（解析「機型 零件 價格」）、`lookupQuotes_`（查價）、`contextQuotes_`（上下文記憶，CacheService）
 - **同業價格**：`WEB_SOURCES`、`refreshWebPrices`（每天 06:00）；傻傻修價目是圖片，價格手動登打在 `SASA_DATA`

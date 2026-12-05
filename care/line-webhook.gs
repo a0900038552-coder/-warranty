@@ -84,6 +84,7 @@ function doPost(e) {
 function doGet(e) {
   var p = (e && e.parameter) || {};
   if (p.action === 'blocks' && STORES[p.store]) return json_({ blocks: blocksFor_(STORES[p.store].branch) });
+  if (p.action === 'manualCheck') return json_({ manual: isManual_(String(p.u || '')) });   // Cloudflare 小幫手問：這位客人是不是「停用回覆」中（是就不讓 Gemini 回）
   // 一次性設定（setupAutoReply、setupDeposit、setupResvReminder、setupVisitReminder、addTransferReply）
   // 不開放網址呼叫（任何人都打得到）：請在 Apps Script 編輯器選函式 → 執行
   if (p.action === 'orderGet') return json_(orderGet_(String(p.t || '')));
@@ -197,7 +198,7 @@ function handleEvent_(ev, store, token) {
         if (qb2 && findPriceModels_(qb2.data[store.branch] || {}, raw).length && quoteWaitReply_(ev, store, token, userId, raw, { item: lastItem_(userId), n: 1 })) return;
       }
     }
-    if (!manual && isUsedShopIntent_(raw)) { reply_(ev.replyToken, token, usedShowcase_(store)); autoLog_(store.branch, raw.replace(/\s+/g, ''), '中古機現貨', ''); return; }
+    if (manual ? manualUsedOnce_(userId, raw) : isUsedShopIntent_(raw)) { reply_(ev.replyToken, token, usedShowcase_(store)); autoLog_(store.branch, raw.replace(/\s+/g, ''), '中古機現貨', ''); return; }
     var text = careNorm_(raw);
     // 只有「單獨一支手機號碼」或「CARE+ 手機號碼」才登錄；
     // 預約、詢問等夾帶電話的訊息（例：王先生0912345678明天換電池）不觸發
@@ -262,6 +263,14 @@ function saveManual_(m) {
   PropertiesService.getScriptProperties().setProperty('MANUAL_CHAT', JSON.stringify(m));
 }
 function isManual_(userId) { var o = manualMap_()[userId]; return !!o && o.until > Date.now(); }
+// 暫停中只認完整一句「看中古機現貨／中古機現貨／二手機現貨」（「選單」按鈕送的字），一次暫停最多跳一次卡片
+function manualUsedOnce_(userId, raw) {
+  if (!/^(看)?(中古機|二手機)現貨$/.test(String(raw || '').replace(/\s+/g, ''))) return false;
+  var m = manualMap_(), o = m[userId];
+  if (!o || o.used) return false;
+  o.used = 1; saveManual_(m);
+  return true;
+}
 function rememberChat_(userId, store, token) {
   var c = CacheService.getScriptCache(), nk = 'nm_' + userId, name = c.get(nk);
   if (name === null) { name = lineName_(userId, token) || '（沒有名字）'; c.put(nk, name, 21600); }
@@ -319,6 +328,45 @@ function manualCmd_(uid, text) {
   }
   delete m[x.u]; saveManual_(m);
   return '✅ 已恢復自動回覆：' + x.n + '（' + x.s + '）';
+}
+
+// 「選單 王小明」／「選單 3」→ 用客人那間店的官方帳號 Push 一則訊息，附 📅 立即預約、📱 看中古機現貨、📞 打電話 按鈕
+// Push 會用掉 1 則 LINE 每月訊息額度；客人按按鈕之後的回覆是 Reply，不扣額度
+function menuCmd_(uid, text) {
+  var mm = String(text || '').replace(/\s+/g, ' ').trim().match(/^選單\s*(.*)$/);
+  if (!mm) return null;
+  var c = CacheService.getScriptCache(), arg = mm[1].trim(), pickKey = 'mc_pick_' + uid;
+  var recent = []; try { recent = JSON.parse(c.get('recent_chat') || '[]'); } catch (e) {}
+  var show = function (title, list) {
+    c.put(pickKey, JSON.stringify(list.map(function (x) { return { u: x.u, n: x.n, s: x.s }; })), 600);
+    return title + '\n' + list.map(function (x, i) { return (i + 1) + '. ' + x.n + '（' + x.s + '）'; }).join('\n');
+  };
+  if (!arg) return recent.length ? show('要傳按鈕給哪一位？傳「選單 編號」：', recent.slice(0, 10)) +
+    '\n\n客人會收到：📅 立即預約、📱 看中古機現貨、📞 打電話 三個按鈕（每傳一次用 1 則 LINE 訊息額度）' : '最近 6 小時還沒有客人傳訊息 🤔';
+  var x;
+  if (/^\d{1,2}$/.test(arg)) {
+    var picks = []; try { picks = JSON.parse(c.get(pickKey) || '[]'); } catch (e) {}
+    x = picks[Number(arg) - 1];
+    if (!x) return '編號 ' + arg + ' 找不到（編號 10 分鐘內有效），請先傳「選單」看名單。';
+  } else {
+    var key = arg.replace(/\s+/g, '').toLowerCase();
+    var cands = recent.filter(function (r) { return String(r.n).replace(/\s+/g, '').toLowerCase().indexOf(key) >= 0; });
+    if (!cands.length) return '最近 6 小時傳訊的客人裡找不到「' + arg + '」🤔\n傳「選單」看名單。';
+    if (cands.length > 1) return show('有 ' + cands.length + ' 位符合，請傳「選單 編號」：', cands.slice(0, 10));
+    x = cands[0];
+  }
+  var k = ''; for (var sk in STORES) if (STORES[sk].branch === x.s) k = sk;
+  var store = STORES[k], token = store && prop_(store.tokenProp);
+  if (!token) return '找不到「' + x.s + '」的 LINE 設定，沒有傳出去。';
+  var items = [{ type: 'action', action: { type: 'uri', label: '📅 立即預約', uri: 'https://liff.line.me/' + BOOKING_LIFF_ID + '?store=' + k } },
+               { type: 'action', action: { type: 'message', label: '📱 看中古機現貨', text: '看中古機現貨' } }];
+  var phone = String(STORE_PHONE[k] || '').replace(/[^\d+]/g, '');
+  if (phone) items.push({ type: 'action', action: { type: 'uri', label: '📞 打電話給' + store.branch, uri: 'tel:' + phone } });
+  var res = UrlFetchApp.fetch('https://api.line.me/v2/bot/message/push', { method: 'post', contentType: 'application/json', muteHttpExceptions: true,
+    headers: { Authorization: 'Bearer ' + token },
+    payload: JSON.stringify({ to: x.u, messages: [{ type: 'text', text: '需要的話可以直接點下面的按鈕 👇', quickReply: { items: items } }] }) });
+  if (res.getResponseCode() !== 200) return '❌ 沒有傳出去（LINE 回應 ' + res.getResponseCode() + '）：' + res.getContentText().slice(0, 120);
+  return '✅ 已傳按鈕給 ' + x.n + '（' + x.s + '）\n客人按「看中古機現貨」會跳出中古機卡片（暫停中也會，一次暫停最多一次）。';
 }
 
 /* ───────── 自動回覆（Google 試算表「復原者 LINE 預約紀錄」的「自動回覆」分頁）─────────
@@ -2595,7 +2643,7 @@ function quoteEvent_(ev, token, props) {
     }
     if (uid !== owner && teamIds_(props).indexOf(uid) < 0) return;   // 私訊只處理老闆和已登記的店員
     // 🙋 手動聊天：「手動 王小明」→ 機器人先不回這位客人；「自動 王小明」恢復（見 manualCmd_）
-    var mcr = manualCmd_(uid, text);
+    var mcr = manualCmd_(uid, text) || menuCmd_(uid, text);
     if (mcr) { reply_(ev.replyToken, token, mcr); return; }
     // 💰 師傅報價存起來：「報價」看名單、「報價 2 1200」「報價 王小明 三星A55 原裝電池 1200」→ 客人打「預約」就跳填好的預約表單（見 staffQuoteCmd_）
     var sqr = staffQuoteCmd_(uid, text);
