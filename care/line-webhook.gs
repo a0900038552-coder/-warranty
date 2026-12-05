@@ -84,6 +84,7 @@ function doPost(e) {
 function doGet(e) {
   var p = (e && e.parameter) || {};
   if (p.action === 'blocks' && STORES[p.store]) return json_({ blocks: blocksFor_(STORES[p.store].branch) });
+  if (p.action === 'manualCheck') return json_({ manual: isManual_(String(p.u || '')) });   // Cloudflare 小幫手問：這位客人是不是「停用回覆」中（是就不讓 Gemini 回）
   // 一次性設定（setupAutoReply、setupDeposit、setupResvReminder、setupVisitReminder、addTransferReply）
   // 不開放網址呼叫（任何人都打得到）：請在 Apps Script 編輯器選函式 → 執行
   if (p.action === 'orderGet') return json_(orderGet_(String(p.t || '')));
@@ -173,6 +174,30 @@ function handleEvent_(ev, store, token) {
     if (/^\s*【線上估價】/.test(raw)) { onlineQuote_(ev, store, token, userId, raw); return; }   // 官網查價頁傳來的估價（見 onlineQuote_）
     try { rememberChat_(userId, store, token); } catch (e) { console.error(e); }   // 記下最近傳訊的客人（給「手動 名字」用）
     var manual = isManual_(userId);   // 店員已接手（私訊機器人「手動 名字」）→ 下面猜意思的自動回覆都不回
+    if (isBookWord_(raw)) { bookWordReply_(ev, store, token, userId, raw); return; }   // 客人打「預約」：停用回覆中也回（店員叫客人打的）→ 預約按鈕，有師傅報價就帶型號＋價格
+    if (!manual) {   // LINE 內直接估價：「電池」→ 問型號 → 報價卡（見 quoteAsk_）
+      var qi = quoteIntent_(raw);
+      if (qi) {
+        if (qi.rest) {   // 「A55換電池多少」→ 型號對得到就直接回報價卡
+          var qb = null; try { qb = priceBook_(); } catch (e) { console.error(e); }
+          if (qb && findPriceModels_(qb.data[store.branch] || {}, qi.rest).length && quoteWaitReply_(ev, store, token, userId, qi.rest, { item: qi.item, n: 0 })) return;
+        }
+        var lm = lastModel_(userId);   // 剛報過價（例：A55 電池）→ 接著問「螢幕多少呢」直接用同一支
+        if (lm && !qi.rest) { onlineQuote_(ev, store, token, userId, '【線上估價】\n機型：' + lm + '\n項目：' + qi.item); return; }
+        quoteAsk_(ev, store, token, userId, qi.item); return;
+      }
+      var qaw = raw.trim().length <= 30 && !/09\d{8}/.test(raw.replace(/\D/g, '')) && !careWaiting_(userId) && quoteWaiting_(userId);
+      if (qaw && /^\s*其他品牌\s*$/.test(raw)) {   // 確認品牌時按「其他品牌」
+        CacheService.getScriptCache().put('qa_' + userId, JSON.stringify({ item: qaw.item, n: 1 }), QA_WAIT_SEC);
+        reply_(ev.replyToken, token, '好的～請打品牌＋型號，例：OPPO A55、vivo Y36、紅米 Note 13 👇'); return;
+      }
+      if (qaw && quoteWaitReply_(ev, store, token, userId, raw, qaw)) return;
+      if (!qaw && raw.trim().length <= 30 && /[a-z0-9]/i.test(raw) && !/09\d{8}/.test(raw.replace(/\D/g, '')) && !careWaiting_(userId) && recentQuote_(userId)) {
+        // 剛估過價、沒在等型號時直接丟型號（「一樣是A55」「那 S24 呢」）→ 用上次問的項目報價
+        var qb2 = null; try { qb2 = priceBook_(); } catch (e) { console.error(e); }
+        if (qb2 && findPriceModels_(qb2.data[store.branch] || {}, raw).length && quoteWaitReply_(ev, store, token, userId, raw, { item: lastItem_(userId), n: 1 })) return;
+      }
+    }
     if (manual ? manualUsedOnce_(userId, raw) : isUsedShopIntent_(raw)) { reply_(ev.replyToken, token, usedShowcase_(store)); autoLog_(store.branch, raw.replace(/\s+/g, ''), '中古機現貨', ''); return; }
     var text = careNorm_(raw);
     // 只有「單獨一支手機號碼」或「CARE+ 手機號碼」才登錄；
@@ -187,7 +212,7 @@ function handleEvent_(ev, store, token) {
     }
     if (m) careWait_(userId, false);
     if (!m && manual) { console.log('手動聊天中，不自動回覆 ' + store.branch + '：' + text.slice(0, 40)); return; }
-    if (!m && !isCare && isBookingIntent_(text)) { autoLog_(store.branch, text, '預約判讀', ''); bookingIntent_(ev, store, token, raw); return; }
+    if (!m && !isCare && isBookingIntent_(text)) { autoLog_(store.branch, text, '預約判讀', ''); bookingIntent_(ev, store, token, raw, userId); return; }
     if (!m) {
       if (isCare) { careWait_(userId, true); reply_(ev.replyToken, token, [{ type: 'text', text: CARE_INTRO }, termsImage_(store)]); }
       else if (!autoReply_(ev, store, token, raw) && isSellIntent_(raw)) sellLink_(ev, store, token, raw);   // 試算表「自動回覆」有對到就回；沒對到但客人想賣手機 → 給收購估價頁；其他不回（留給店員／後台關鍵字）
@@ -480,7 +505,7 @@ var AUTO_SAMPLES_ = [
 ];
 
 /* ───────── 客人用文字說要預約 → 判讀日期／項目，回覆預填好的預約表單連結（Reply，不扣額度） ───────── */
-// 這些字句已由 LINE 後台關鍵字自動回覆處理，避免重複回覆
+// 只打這些字 → isBookWord_／bookWordReply_ 先處理了（LINE 後台「預約」關鍵字回應已關，2026-12-03）
 var BOOKING_OA_KEYWORDS = ['立即預約', '預約', '我要預約', '想預約', '預約時間', '要預約'];
 function isBookingIntent_(text) {
   if (BOOKING_OA_KEYWORDS.indexOf(text) >= 0) return false;
@@ -499,11 +524,14 @@ var ISSUE_RULES = [
 ];
 var WD_ZH = '日一二三四五六';
 
-function bookingIntent_(ev, store, token, raw) {
+function bookingIntent_(ev, store, token, raw, userId) {
   var t = raw.replace(/\s+/g, '');
   var issues = ISSUE_RULES.filter(function (r) { return r[2].test(t); });
   var model = (raw.match(/(?:iphone|i(?=\d))\s?(\d{1,2})\s*(pro\s*max|promax|pro|plus|mini|max|e)?/i) || null);
   var modelStr = model ? 'iPhone ' + model[1] + (model[2] ? ' ' + model[2].replace(/\s+/g, ' ').replace(/promax/i, 'Pro Max').replace(/\b\w/g, function (c) { return c.toUpperCase(); }) : '') : '';
+  var bq = userId ? memGet_('bq_' + userId) : null;   // 師傅報過價（私訊機器人「報價 名字 金額」）
+  if (userId && !modelStr) modelStr = (bq && bq.m) || lastModel_(userId);   // 剛估過價的型號（1 天內）
+  if (userId && !issues.length) { var li = (bq && bq.i) || lastItem_(userId); if (li) issues = ISSUE_RULES.filter(function (r) { return r[2].test(li); }); }
   var d = parseWantDate_(t);
 
   var lines = [], note = '', q = ['store=' + storeKey_(store)];
@@ -521,6 +549,7 @@ function bookingIntent_(ev, store, token, raw) {
     q.push('issue=' + issues.map(function (r) { return r[0]; }).join(','));
   }
   if (modelStr) { lines.push('📱 機型：' + modelStr); q.push('model=' + encodeURIComponent(modelStr)); }
+  if (bq && bq.p) { lines.push('💰 師傅報價：' + bqMoney_(bq.p) + (bq.i ? '（' + bq.i + '）' : '')); q.push('price=' + encodeURIComponent(bq.p)); if (bq.i) q.push('item=' + encodeURIComponent(bq.i)); }
 
   var url = 'https://liff.line.me/' + BOOKING_LIFF_ID + '?' + q.join('&');
   var msg = (lines.length ? '收到！已幫您預先填好 👇\n' + lines.join('\n') + '\n\n' : '收到！請點下方連結填寫預約 👇\n\n') +
@@ -528,6 +557,101 @@ function bookingIntent_(ev, store, token, raw) {
     '點這裡選時段、填姓名電話就完成了：\n' + url + '\n\n' +
     '送出後 ' + store.branch + ' 會在此回覆確認 ✅\n（週一～週六 11:00–21:00，週日公休）';
   reply_(ev.replyToken, token, msg);
+}
+
+/* ───────── 師傅報價 → 客人打「預約」跳填好的預約表單 ─────────
+ * 1. 客人問價、機器人回參考價；師傅在聊天室跟客人談好價格
+ * 2. 店員私訊復原者Ai：「報價」→ 列出最近傳訊的客人（附編號、剛問過的型號）
+ *    「報價 2 1200」／「報價 王 1200」（名字打一部分就好）／「報價 2 三星A55 原裝電池 1200」
+ *    型號、項目沒寫 → 用客人剛問過的（1 天內）。只存起來，不會傳訊息給客人。存 1 天（指令碼屬性 MEM_bq_<userId>）
+ *    「報價 2 取消」→ 刪掉
+ * 3. 客人打「預約」（停用回覆中也會回）→ 立即預約按鈕，表單已填好型號、項目、價格，客人只要選時間、填姓名電話
+ */
+var BQ_SEC = 86400;
+var BQ_ITEM_RE = /(原裝|原廠|副廠|品牌|高容量|一般)?\s*(電池|螢幕|液晶|面板|充電孔|尾插|充電口|後鏡頭|前鏡頭|鏡頭玻璃|鏡頭|背蓋|後蓋|主機板|泡水|喇叭|聽筒|麥克風|按鍵|排線)(更換|維修)?/;
+function bqMoney_(p) { return /^\d+$/.test(String(p)) ? 'NT$ ' + Number(p).toLocaleString('en-US') : String(p) + ' 元'; }
+function staffQuoteCmd_(uid, text) {
+  var t = String(text || '').replace(/\s+/g, ' ').trim(), mm = t.match(/^(報價|傳送預約|預約報價)\s*(.*)$/);
+  if (!mm) return null;
+  var c = CacheService.getScriptCache(), pickKey = 'mc_pick_' + uid, now = Date.now(), arg = mm[2].trim();
+  var recent = []; try { recent = JSON.parse(c.get('recent_chat') || '[]'); } catch (e) {}
+  var desc = function (x) {
+    var bq = memGet_('bq_' + x.u), lm = lastModel_(x.u), li = lastItem_(x.u);
+    if (bq) return '　💰 已存 ' + [bq.m, bq.i, bqMoney_(bq.p)].filter(String).join(' ');
+    return lm || li ? '　問過：' + [lm, li].filter(String).join(' ') : '';
+  };
+  var show = function (title, list) {
+    c.put(pickKey, JSON.stringify(list.map(function (x) { return { u: x.u, n: x.n, s: x.s }; })), 600);   // 10 分鐘內可以用編號選（跟「停用回覆」同一份編號）
+    return title + '\n' + list.map(function (x, i) { return (i + 1) + '. ' + x.n + '（' + x.s + '）' + desc(x); }).join('\n');
+  };
+  var usage = '用法：「報價 編號 金額」\n例：報價 2 1200\n　　報價 2 三星A55 原裝電池 1200\n（名字打一部分也可以：報價 小明 1200；型號、項目沒寫就用客人剛問過的）';
+  if (!arg) {
+    if (!recent.length) return '最近 6 小時還沒有客人傳訊息 🤔\n客人傳過訊息之後，再傳「報價」看名單。';
+    return show('💰 要存哪位客人的報價？（新的在上面）', recent.slice(0, 10)) + '\n\n' + usage;
+  }
+  var who = arg.split(' ')[0], rest = arg.slice(who.length).trim(), x;
+  if (/^\d{1,2}$/.test(who)) {
+    var picks = []; try { picks = JSON.parse(c.get(pickKey) || '[]'); } catch (e) {}
+    x = picks[Number(who) - 1];
+    if (!x) return '編號 ' + who + ' 找不到（編號 10 分鐘內有效），請先傳「報價」看名單。';
+  } else {
+    var key = who.toLowerCase();
+    var cands = recent.filter(function (r) { return String(r.n).replace(/\s+/g, '').toLowerCase().indexOf(key) >= 0; });
+    if (!cands.length) return '最近 6 小時傳訊的客人裡找不到「' + who + '」🤔\n名字打不出來的話：先傳「報價」看名單，再用編號（例：報價 2 1200）。';
+    if (cands.length > 1) return show('有 ' + cands.length + ' 位符合，請用編號：', cands.slice(0, 10)) + '\n\n例：報價 1 ' + (rest || '1200');
+    x = cands[0];
+  }
+  if (/^(取消|刪除|清除)$/.test(rest)) { memDel_('bq_' + x.u); return '🗑 已刪掉 ' + x.n + '（' + x.s + '）存的報價。'; }
+  var pm = rest.match(/(?:^|\s|[^\d,a-z])\$?\s*(\d[\d,]{2,6})(?:\s*[-~～到]\s*\$?\s*(\d[\d,]{2,6}))?\s*元?\s*$/i);   // 最後面的金額（3 位數以上；A155 這種型號不算）
+  if (!pm) return '要寫金額喔 🙏\n' + usage;
+  var price = pm[1].replace(/,/g, '') + (pm[2] ? '～' + pm[2].replace(/,/g, '') : '');
+  var body = rest.slice(0, rest.length - pm[0].length + (pm[0].match(/^[^\d$\s]/) ? 1 : 0)).trim(), item = '', model = '';
+  var im = body.match(BQ_ITEM_RE);
+  if (im) { item = im[0].replace(/\s+/g, ''); body = body.replace(im[0], ' '); }
+  model = body.replace(/\s+/g, ' ').trim();
+  if (model) {   // 對得到價目表就用正式名稱（三星A55 → Samsung Galaxy A55）
+    try {
+      var book = priceBook_(), hits = findPriceModels_(book.data[x.s] || {}, model);
+      if (hits.length === 1) model = hits[0].brand.split(/[／\/]/)[0] + ' ' + hits[0].model;
+    } catch (e) { console.error(e); }
+  }
+  model = model || lastModel_(x.u); item = item || lastItem_(x.u);
+  memPut_('bq_' + x.u, { m: model, i: item, p: price, s: x.s, by: uid.slice(-4), t: now }, BQ_SEC);
+  return '✅ 已存 ' + x.n + '（' + x.s + '）的報價\n📱 ' + (model || '（沒有型號，客人自己填）') + '\n🔧 ' + (item || '（沒有項目，客人自己選）') + '\n💰 ' + bqMoney_(price) +
+    '\n\n請客人在聊天室打「預約」，就會跳出已填好的預約表單（1 天內有效）。\n這則不會傳給客人。寫錯直接再傳一次就會蓋掉。';
+}
+// 客人只打「預約」這類短句（「好 我要預約」「ok預約」也算）
+function isBookWord_(raw) {
+  var t = String(raw || '').replace(/[\s!！~～。.，,、😊🙏]/g, '').toLowerCase();
+  return t.length <= 10 && /^(好|好的|好喔|ok|那|那我|麻煩)?(我)?(要|想|想要|來)?(立即)?預約(時間|一下|吧|喔)?$/.test(t);
+}
+function bookWordReply_(ev, store, token, userId, raw) {
+  var bq = memGet_('bq_' + userId);
+  if (!bq) { bookingIntent_(ev, store, token, raw, userId); autoLog_(store.branch, raw.slice(0, 40), '預約（沒有師傅報價）', lastModel_(userId)); return; }
+  var issues = bq.i ? ISSUE_RULES.filter(function (r) { return r[2].test(bq.i); }).map(function (r) { return r[0]; }) : [];
+  if (bq.i && !issues.length) issues = ['other'];   // 背蓋、喇叭這類表單沒有的項目 → 勾「其他」
+  var q = ['store=' + storeKey_(store)];
+  if (bq.m) q.push('model=' + encodeURIComponent(bq.m));
+  if (issues.length) q.push('issue=' + issues.join(','));
+  q.push('price=' + encodeURIComponent(bq.p));
+  if (bq.i) q.push('item=' + encodeURIComponent(bq.i));
+  var url = 'https://liff.line.me/' + BOOKING_LIFF_ID + '?' + q.join('&');
+  var row = function (k, v) { return { type: 'box', layout: 'baseline', contents: [{ type: 'text', text: k, size: 'sm', color: '#888888', flex: 2 }, { type: 'text', text: v, size: 'sm', weight: 'bold', wrap: true, flex: 6 }] }; };
+  var rows = [];
+  if (bq.m) rows.push(row('機型', bq.m));
+  if (bq.i) rows.push(row('項目', bq.i));
+  rows.push(row('價格', bqMoney_(bq.p)));
+  var bubble = { type: 'bubble',
+    header: { type: 'box', layout: 'vertical', backgroundColor: '#16181d', paddingAll: '16px', contents: [
+      { type: 'text', text: '📅 預約維修｜' + store.branch, color: '#ffc928', size: 'sm', weight: 'bold' },
+      { type: 'text', text: '已幫您填好 👇', color: '#ffffff', size: 'lg', weight: 'bold' }] },
+    body: { type: 'box', layout: 'vertical', spacing: 'sm', contents: rows.concat([
+      { type: 'text', text: '點「立即預約」選時間、填姓名電話就完成了 ✅', size: 'sm', wrap: true, margin: 'lg' },
+      { type: 'text', text: '週一～週六 11:00–21:00，週日公休', size: 'xs', color: '#888888', wrap: true }]) },
+    footer: { type: 'box', layout: 'vertical', contents: [{ type: 'button', style: 'primary', color: '#d7261e', action: { type: 'uri', label: '📅 立即預約', uri: url } }] } };
+  var ok = reply_(ev.replyToken, token, [{ type: 'flex', altText: '立即預約：' + [bq.m, bq.i, bqMoney_(bq.p)].filter(String).join(' '), contents: bubble }]);
+  if (!ok) ok = reply_(ev.replyToken, token, '已幫您填好 👇\n' + [bq.m && '📱 ' + bq.m, bq.i && '🔧 ' + bq.i, '💰 ' + bqMoney_(bq.p)].filter(Boolean).join('\n') + '\n\n點這裡選時間、填姓名電話：\n' + url);
+  autoLog_(store.branch, raw.slice(0, 40), '預約（師傅報價）', [bq.m, bq.i, bq.p].join(' ') + (ok ? '' : ' 回覆失敗'));
 }
 
 // 解析「10/13、10月13日、13號、明天、後天、下週三、星期五」等；以台灣時間為準
@@ -832,11 +956,13 @@ function setAlias_(token, alias, id) {
 function handleBooking_(ev, store, token, userId, raw) {
   var f = {};
   raw.split('\n').forEach(function (line) {
-    var m = line.match(/^(姓名|電話|機型|問題|希望時間|備註)：(.*)$/);
+    var m = line.match(/^(姓名|電話|機型|問題|希望時間|備註|報價)：(.*)$/);
     if (m) f[m[1]] = m[2].trim();
   });
+  var price = (f['報價'] || '').replace(/[（(].*$/, '').replace(/[^\d～~\-]/g, '').replace(/[~\-]/g, '～');   // 師傅報價（「報價：1200（原裝電池）」）
+  var pnote = f['報價'] ? '師傅報價：' + f['報價'] : '';
   var msg = '✅ 已收到您的預約！\n\n' +
-    '👤 ' + (f['姓名'] || '') + '\n📱 ' + (f['機型'] || '') + '｜' + (f['問題'] || '') + '\n🕐 ' + (f['希望時間'] || '') + '\n\n' +
+    '👤 ' + (f['姓名'] || '') + '\n📱 ' + (f['機型'] || '') + '｜' + (f['問題'] || '') + (price ? '\n💰 ' + bqMoney_(price) : '') + '\n🕐 ' + (f['希望時間'] || '') + '\n\n' +
     store.branch + ' 門市人員確認時段後，會在此聊天室回覆您。\n' +
     '（週一～週六 11:00–21:00，週日公休）';
   if (!reply_(ev.replyToken, token, msg)) return;
@@ -844,7 +970,8 @@ function handleBooking_(ev, store, token, userId, raw) {
   try {
     bid = createDoc_('bookings', { branch: store.branch, store: storeKey_(store), lineUserId: userId,
       name: f['姓名'] || '', phone: f['電話'] || '', model: f['機型'] || '', issues: f['問題'] || '',
-      wish: f['希望時間'] || '', note: f['備註'] || '', status: 'pending', createdAt: new Date().toISOString() });
+      wish: f['希望時間'] || '', note: [f['備註'], pnote].filter(Boolean).join('\n'), price: price, status: 'pending', createdAt: new Date().toISOString() });
+    if (price) memDel_('bq_' + userId);
   } catch (err) { console.error('預約寫入資料庫失敗：' + err); }
   var id = PropertiesService.getScriptProperties().getProperty('BOOKING_SHEET_ID');
   if (!id) return;
@@ -853,7 +980,7 @@ function handleBooking_(ev, store, token, userId, raw) {
     if (!sh.getRange(1, 10).getValue()) sh.getRange(1, 10).setValue('ID').setFontWeight('bold').setBackground('#16181d').setFontColor('#ffffff');
     sh.appendRow([
       Utilities.formatDate(new Date(), 'Asia/Taipei', 'yyyy/MM/dd HH:mm'), store.branch,
-      f['姓名'] || '', "'" + (f['電話'] || ''), f['機型'] || '', f['問題'] || '', f['希望時間'] || '', f['備註'] || '', '待確認', bid
+      f['姓名'] || '', "'" + (f['電話'] || ''), f['機型'] || '', f['問題'] || '', f['希望時間'] || '', [f['備註'], pnote].filter(Boolean).join('／'), '待確認', bid
     ]);
   } catch (err) { console.error('預約寫入試算表失敗：' + err); }
 }
@@ -899,7 +1026,7 @@ function accessoryCarousel_(k) {
  */
 function isUsedShopIntent_(raw) {
   var t = String(raw || '').replace(/\s+/g, '');
-  if (/^(中古機|二手機)$/.test(t)) return false;   // 圖文選單「二手收購」按鈕送出的字，交給原本的收購回覆
+  if (/^(中古機|二手機|二手)$/.test(t)) return true;   // 圖文選單「中古機／二手機」按鈕送出的字 → 跳中古機現貨卡片（老闆 2026-12-03 指定）
   if (/收購|回收|估價|折抵|舊機換|我要賣|想賣|賣給|賣掉|收嗎|收不收|收二手|收中古/.test(t)) return false;   // 客人要賣給我們，不是要買
   if (/^(看)?(中古機|二手機)(現貨|庫存|有哪些)$/.test(t)) return true;
   return /中古|二手|福利機|整新機/.test(t) && /買|賣|有|看|挑|推薦|庫存|現貨|哪些|什麼|價|款|機型|預算/.test(t);
@@ -1645,7 +1772,8 @@ function onlineQuote_(ev, store, token, userId, raw) {
   var cats = warrantyCats_(), rows = [], codes = [];
   want.slice(0, 6).forEach(function (it) {
     var v = hit.p[it], lines = [];
-    if (Array.isArray(v)) {
+    if (Array.isArray(v) && v[0] && v[1]) lines.push(['參考價', estimate_(hit.brand, v, book.labour).text + '（依零件等級）']);   // 原廠＋副廠都有 → 一個區間（老闆不報最高或最低）
+    else if (Array.isArray(v)) {
       if (v[0]) lines.push(['原廠', PRICE_LABOUR_BRANDS.test(hit.brand) ? money_(v[0]) + '～' + money_(v[0] + book.labour) + '（零件＋工資）' : money_(v[0])]);
       if (v[1]) lines.push(['副廠', money_(v[1])]);
     } else if (typeof v === 'number') lines.push(['價格', money_(v)]);
@@ -1658,6 +1786,7 @@ function onlineQuote_(ev, store, token, userId, raw) {
     })) });
   });
   var title = hit.brand + ' ' + hit.model;
+  rememberQuote_(userId, title, want.length === 1 ? want[0] : '');   // 記住型號 1 天：接著問「螢幕多少」、打「預約」都不用再問一次
   var q = ['store=' + storeKey_(store), 'model=' + encodeURIComponent(title)];
   if (codes.length) q.push('issue=' + codes.join(','));
   var phone = String(STORE_PHONE[storeKey_(store)] || '').replace(/[^\d+]/g, '');
@@ -1667,11 +1796,174 @@ function onlineQuote_(ev, store, token, userId, raw) {
     header: { type: 'box', layout: 'vertical', backgroundColor: '#16181d', paddingAll: '16px', contents: [
       { type: 'text', text: '🔧 線上估價｜' + store.branch, color: '#ffc928', size: 'sm', weight: 'bold' },
       { type: 'text', text: title, color: '#ffffff', size: 'lg', weight: 'bold', wrap: true }] },
-    body: { type: 'box', layout: 'vertical', contents: rows.concat([{ type: 'text', text: '以上為參考價，實際價格以到店檢測為準。現場維修多數當天完成。', size: 'xs', color: '#888888', wrap: true, margin: 'xl' }]) },
+    body: { type: 'box', layout: 'vertical', contents: rows.concat([{ type: 'text', text: '👨‍🔧 稍後請師傅回覆您確切價格', size: 'sm', color: '#d7261e', weight: 'bold', wrap: true, margin: 'xl' }, { type: 'text', text: '以上為參考價，實際價格以到店檢測為準。現場維修多數當天完成。', size: 'xs', color: '#888888', wrap: true, margin: 'sm' }]) },
     footer: { type: 'box', layout: 'vertical', spacing: 'sm', contents: btns } };
   var ok = reply_(ev.replyToken, token, [{ type: 'flex', altText: '線上估價：' + title, contents: bubble }]);
-  if (!ok) ok = reply_(ev.replyToken, token, '線上估價：' + title + '\n' + want.map(function (it) { return it + ' ' + estimate_(hit.brand, hit.p[it], book.labour).text; }).join('\n') + '\n（參考價，實際以到店檢測為準）');
+  if (!ok) ok = reply_(ev.replyToken, token, '線上估價：' + title + '\n' + want.map(function (it) { return it + ' ' + estimate_(hit.brand, hit.p[it], book.labour).text; }).join('\n') + '\n（參考價，稍後請師傅回覆您確切價格）');
   autoLog_(store.branch, t.replace(/\s+/g, ' ').slice(0, 80), '線上估價', title + ' ' + want.join('、') + (ok ? '' : ' 回覆失敗'));
+}
+/* ───────── LINE 內直接估價：客人打「電池」→ 問型號 → 回報價卡（楠梓、德賢）─────────
+ * 1. 客人只打「電池／換電池／螢幕／充電孔／尾插／鏡頭…」（可加「多少錢」）→ 回「請輸入型號」，記住項目 15 分鐘（快取 qa_<userId>）
+ * 2. 15 分鐘內客人打型號（例：A55、三星 A55、Reno12）→ 找到一款就直接回報價卡（同 onlineQuote_）；
+ *    像「15」這種有好幾款對得上 → 給最多 4 個按鈕讓客人點；找不到 → 請他再打一次，第二次還找不到就交給店員
+ * ⚠️ LINE 後台的「電池」「螢幕」關鍵字自動回應要關掉，Cloudflare Worker 的 gasHandles() 也要讓這些訊息給 GAS
+ */
+var QA_WAIT_SEC = 900;
+var QA_MODEL_SEC = 86400;   // 報過價的型號、項目記 1 天（快取最多 6 小時，所以存指令碼屬性，見 memPut_）
+var QA_RECENT_SEC = 1800;   // 剛估過價 30 分鐘內直接丟型號（「那 S24 呢」）才自動再報
+function lastItem_(userId) { return memGet_('qai_' + userId) || ''; }
+function recentQuote_(userId) { try { return CacheService.getScriptCache().get('qr_' + userId) === '1'; } catch (e) { return false; } }
+function rememberQuote_(userId, model, item) {
+  try {
+    if (model) memPut_('qam_' + userId, model, QA_MODEL_SEC);
+    if (item) memPut_('qai_' + userId, item, QA_MODEL_SEC);
+    CacheService.getScriptCache().put('qr_' + userId, '1', QA_RECENT_SEC);
+  } catch (e) { console.error(e); }
+}
+/* 長時間記憶（快取最多只能放 6 小時）：指令碼屬性 MEM_<key> = { v: 值, e: 到期毫秒 }，過期的偶爾順手清掉 */
+function memPut_(key, val, sec) {
+  var p = PropertiesService.getScriptProperties();
+  p.setProperty('MEM_' + key, JSON.stringify({ v: val, e: Date.now() + sec * 1000 }));
+  if (Math.random() < 0.05) memPrune_();
+}
+function memGet_(key) {
+  try { var o = JSON.parse(PropertiesService.getScriptProperties().getProperty('MEM_' + key) || 'null'); return o && o.e > Date.now() ? o.v : null; } catch (e) { return null; }
+}
+function memDel_(key) { try { PropertiesService.getScriptProperties().deleteProperty('MEM_' + key); } catch (e) {} }
+function memPrune_() {
+  var p = PropertiesService.getScriptProperties(), all = p.getProperties(), now = Date.now();
+  Object.keys(all).forEach(function (k) {
+    if (k.indexOf('MEM_') !== 0) return;
+    try { if (!(JSON.parse(all[k]).e > now)) p.deleteProperty(k); } catch (e) { p.deleteProperty(k); }
+  });
+}
+// 品牌判斷：客人有講品牌就只留那個牌子；沒講品牌、型號又只是代號（A55、S24）→ 先確認是不是這個牌子（OPPO 也有 A55）
+var QA_BRANDS = ['samsung', 'oppo', 'vivo', 'realme', 'asus', 'sony', 'xiaomi', 'redmi', 'poco', 'google', 'pixel', 'iphone', 'apple', 'ipad', 'motorola', 'nokia', 'htc', 'huawei', 'honor', 'nothing', 'galaxy'];
+function qaBrandText_(text) {
+  var s = String(text || '');
+  QA_BRAND_ALIAS.forEach(function (a) { s = s.replace(a[0], a[1]); });
+  return s.toLowerCase().replace(/apple/g, 'iphone').replace(/galaxy/g, 'samsung galaxy');
+}
+function qaMentionedBrands_(text) { var t = qaBrandText_(text); return QA_BRANDS.filter(function (b) { return t.indexOf(b) >= 0 && b !== 'apple'; }); }
+function qaHitHasBrand_(hit, brands) { var h = (hit.brand + ' ' + hit.model).toLowerCase(); return brands.some(function (b) { return h.indexOf(b) >= 0; }); }
+function qaBrandConfirmed_(text, hit) {
+  var brands = qaMentionedBrands_(text);
+  if (brands.length) return qaHitHasBrand_(hit, brands);
+  var series = (String(hit.model).match(/^[a-z]{3,}/i) || [''])[0].toLowerCase();   // Reno、Pixel、Redmi、Xperia 這種系列名本身就看得出牌子
+  return !!series && series !== 'galaxy' && pnorm_(text).indexOf(series) >= 0;
+}
+function lastModel_(userId) { return memGet_('qam_' + userId) || ''; }
+var QA_ITEMS = [[/^(換|更換)?電池(更換|維修)?(多少錢|價格|報價|費用)?[?？]?$/, '電池'], [/^(換|更換)?(螢幕|液晶|面板|屏幕)(更換|維修|破了|破裂)?(多少錢|價格|報價|費用)?[?？]?$/, '螢幕'],
+  [/^(充電孔|尾插|充電口)(維修|更換)?(多少錢|價格|報價|費用)?[?？]?$/, '充電孔'], [/^(後)?鏡頭(維修|更換)?(多少錢|價格|報價|費用)?[?？]?$/, '後鏡頭'],
+  // 原本 LINE 後台「螢幕」「電池」關鍵字回應的其他說法（後台那兩則已停用，改由這裡問型號）
+  [/^(螢幕|手機)?(玻璃)?(破裂|摔破|破掉|裂了|摔壞)了?$|^(看不到畫面|沒畫面|黑屏|綠線|有綠線|螢幕綠線|顯示異常|螢幕顯示異常|螢幕閃爍|觸控失靈|螢幕沒反應)$/, '螢幕'],
+  [/^(電池)?(膨脹|耗電|耗電快|掉電快|很耗電|充不飽|不耐用|電池不耐用|老化|電池老化)了?$|^(iphone|蘋果)?換電池$/, '電池']];
+var QA_EMOJI = { '電池': '🔋', '螢幕': '📱', '充電孔': '🔌', '後鏡頭': '📷' };
+var QA_BRAND_ALIAS = [[/三星/g, 'samsung '], [/華碩/g, 'asus '], [/紅米/g, 'redmi '], [/小米/g, 'xiaomi '], [/谷歌/g, 'google '], [/索尼/g, 'sony '], [/蘋果/g, 'iphone ']];
+// 口語問法（「有更換電池嗎」「換螢幕多少」「A55換電池多少錢」）：拿掉客套／問句字，剩下「項目」或「項目＋型號」就算
+var QA_FILLER = /(你好|您好|哈囉|請問|想問|問一下|想要|請|有沒有|有|可以|可否|能不能|能|嗎|呢|吧|喔|哦|要|想|我|的|一下|多少錢|多少|幾錢|價格|價錢|報價|費用|怎麼算|怎麼辦|大概|大約|約|更換|換|維修|修理|修|破了|破掉|壞掉|壞了|了|[?？!！~～。，,、])/g;
+var QA_ITEM_WORD = /(電池|螢幕|液晶|面板|屏幕|充電孔|尾插|充電口|後?鏡頭)/;
+function quoteIntent_(text) {
+  var t = String(text || '').replace(/\s+/g, '').toLowerCase();
+  if (!t || t.length > 30) return null;
+  var item = quoteAskItem_(t);
+  if (item) return { item: item, rest: '' };
+  var n = t.replace(QA_FILLER, ''), m = n.match(QA_ITEM_WORD);
+  item = quoteAskItem_(n);
+  if (item) return { item: item, rest: '' };
+  if (!m) return null;
+  var rest = n.replace(m[0], '');
+  item = quoteAskItem_(m[0]);
+  if (!rest) return { item: item, rest: '' };
+  if (/[a-z0-9]/.test(rest) && rest.length <= 20) return { item: item, rest: rest };   // 可能帶型號
+  return null;
+}
+function quoteAskItem_(text) {
+  var t = String(text || '').replace(/\s+/g, '').toLowerCase();
+  for (var i = 0; i < QA_ITEMS.length; i++) if (QA_ITEMS[i][0].test(t)) return QA_ITEMS[i][1];
+  return '';
+}
+function quoteAsk_(ev, store, token, userId, item) {
+  CacheService.getScriptCache().put('qa_' + userId, JSON.stringify({ item: item, n: 0 }), QA_WAIT_SEC);
+  memPut_('qai_' + userId, item, QA_MODEL_SEC);
+  reply_(ev.replyToken, token, (QA_EMOJI[item] || '🔧') + ' ' + item + '維修報價\n\n請告訴我手機的「品牌＋型號」，我先給您參考價 👇\n例：三星 A55、OPPO Reno12、Pixel 8\n\n（不知道型號：手機「設定 →關於手機」可以看到）');
+  autoLog_(store.branch, item, 'LINE估價：問型號', '');
+}
+function quoteWaiting_(userId) {
+  try { return JSON.parse(CacheService.getScriptCache().get('qa_' + userId) || 'null'); } catch (e) { return null; }
+}
+// 型號寬鬆比對：完整相同 > 型號結尾相同（「A55」對到 Galaxy A55）；回傳最多 4 款候選
+function findPriceModels_(data, text, strip, brands) {   // brands：外層已知客人講的牌子（遞迴時帶進來）
+  var s = String(text || '');
+  QA_BRAND_ALIAS.forEach(function (a) { s = s.replace(a[0], a[1]); });
+  var q = pnorm_(s.replace(/(一樣是|一樣的|一樣|同一支|同支|也是|這支|那支|手機|型號|機型|我的|用的|的|我|是|換|電池|螢幕|充電孔|尾插|鏡頭|多少錢|多少|請問|呢|喔|哦|啦|[?？!！。，,~～])/g, ''));
+  if (q.length < 2) return [];
+  var exact = [], tail = [];
+  Object.keys(data).forEach(function (b) { Object.keys(data[b]).forEach(function (m) {
+    var full = pnorm_(b + m), mm = pnorm_(m), hit = { brand: b, model: m, p: data[b][m].p };
+    if (q === full || q === mm || q === pnorm_(b.split(/[／\/]/)[0] + m)) exact.push(hit);
+    else if (/^\d+$/.test(q)) { if (new RegExp('[\\s　]' + q + '$').test(m)) tail.push(hit); }   // 「15」只對「iPhone 15」「Xiaomi 15」這種，不對 A15
+    else if (mm.slice(-q.length) === q && /^[^\d]/.test(mm.slice(-q.length - 1) || 'x')) tail.push(hit);   // 「s24」對到 galaxys24，但「4」不會對到 s24
+    else if (q.length > mm.length && q.slice(-mm.length) === mm && mm.length >= 3) tail.push(hit);
+  }); });
+  var mb = brands || (strip ? [] : qaMentionedBrands_(text)), byBrand = function (h) { return qaHitHasBrand_(h, mb); };
+  if (mb.length) { exact = exact.filter(byBrand); tail = tail.filter(byBrand); }   // 先濾牌子再挑（「三星A55」別被 OPPO A55 擋掉）
+  var out = /^\d+$/.test(q) ? exact.concat(tail) : (exact.length ? exact : tail);   // 只打數字（「15」）→ 各牌都列出來讓客人點
+  if (!out.length && !strip) {
+    var q2 = s.replace(/^\s*(samsung|galaxy|oppo|vivo|realme|asus|sony|xiaomi|apple|google|motorola|nokia|htc)\s*/i, '');   // 「三星 A55」「OPPO Reno12」→ 拿掉品牌再找一次
+    if (q2 !== s) out = findPriceModels_(data, q2, true, mb);
+    var tok = s.match(/[a-z][a-z0-9 +]*\d[a-z0-9 +]*|\d+[a-z0-9 +]*/i);   // 夾在句子裡的型號（「一樣是a55喔」「我手機是 Reno 12 F 的」）
+    if (!out.length && tok && tok[0].trim() !== s.trim()) out = findPriceModels_(data, tok[0], true, mb);
+    var tok2 = s.match(/[a-z]*\d[a-z0-9+]*(\s*(ultra|pro|plus|max|lite|fe|[a-z]))?/i);   // 「samsung a55」→「a55」
+    if (!out.length && tok2 && (!tok || tok2[0] !== tok[0])) out = findPriceModels_(data, tok2[0], true, mb);
+  }
+  return out.slice(0, 5);
+}
+function quoteWaitReply_(ev, store, token, userId, raw, w) {
+  var c = CacheService.getScriptCache(), book, lm = lastModel_(userId);
+  if (lm && /^\s*(一樣|同一支|同支|同一隻|同一台|跟剛剛一樣|剛剛那支)/.test(raw)) {   // 「一樣」「同一支」→ 剛報過價的型號
+    c.remove('qa_' + userId);
+    onlineQuote_(ev, store, token, userId, '【線上估價】\n機型：' + lm + '\n項目：' + w.item);
+    return true;
+  }
+  try { book = priceBook_(); } catch (e) { console.error(e); c.remove('qa_' + userId); return false; }
+  var hits = findPriceModels_(book.data[store.branch] || {}, raw);
+  if (hits.length === 1 && lm !== hits[0].brand + ' ' + hits[0].model && !qaBrandConfirmed_(raw, hits[0])) {   // 「A55」沒講牌子 → 問是不是三星（OPPO 也有 A55）
+    var h1 = hits[0], b1 = h1.brand.split(/[／\/]/)[0], l1 = pnorm_(h1.model).indexOf(pnorm_(b1)) === 0 ? h1.model : b1 + ' ' + h1.model;
+    c.put('qa_' + userId, JSON.stringify({ item: w.item, n: 1 }), QA_WAIT_SEC);
+    reply_(ev.replyToken, token, [{ type: 'text', text: '請問是 ' + l1 + ' 嗎？\n不是的話請打品牌＋型號（例：OPPO A55）👇', quickReply: { items: [
+      { type: 'action', action: { type: 'message', label: (l1.length > 20 ? h1.model : l1).slice(0, 20), text: '【線上估價】\n機型：' + h1.brand + ' ' + h1.model + '\n項目：' + w.item } },
+      { type: 'action', action: { type: 'message', label: '其他品牌', text: '其他品牌' } }] } }]);
+    autoLog_(store.branch, raw.slice(0, 40), 'LINE估價：確認品牌', l1);
+    return true;
+  }
+  if (hits.length === 1) {
+    c.remove('qa_' + userId);
+    onlineQuote_(ev, store, token, userId, '【線上估價】\n機型：' + hits[0].brand + ' ' + hits[0].model + '\n項目：' + w.item);
+    return true;
+  }
+  if (hits.length > 1) {
+    var items = hits.slice(0, 4).map(function (h) {
+      var b0 = h.brand.split(/[／\/]/)[0], label = pnorm_(h.model).indexOf(pnorm_(b0)) === 0 ? h.model : b0 + ' ' + h.model;
+      label = label.length > 20 ? h.model.slice(0, 20) : label;
+      return { type: 'action', action: { type: 'message', label: label, text: '【線上估價】\n機型：' + h.brand + ' ' + h.model + '\n項目：' + w.item } };
+    });
+    c.remove('qa_' + userId);
+    reply_(ev.replyToken, token, [{ type: 'text', text: '請問是哪一款呢？點下面的按鈕 👇', quickReply: { items: items } }]);
+    autoLog_(store.branch, raw.slice(0, 40), 'LINE估價：多款', hits.length + '');
+    return true;
+  }
+  if (!/[a-z0-9]/i.test(raw)) return false;   // 沒有英文數字（「謝謝」「好」）不像型號 → 照一般訊息處理
+  if (w.n >= 1) {   // 第二次還找不到 → 交給店員
+    c.remove('qa_' + userId);
+    reply_(ev.replyToken, token, '收到～「' + raw.trim().slice(0, 30) + '」這款我們還沒有建檔價格，師傅看到會直接回覆您' + w.item + '報價 🙏');
+    autoLog_(store.branch, raw.slice(0, 40), 'LINE估價：找不到（交店員）', w.item);
+    return true;
+  }
+  c.put('qa_' + userId, JSON.stringify({ item: w.item, n: 1 }), QA_WAIT_SEC);
+  reply_(ev.replyToken, token, '找不到「' + raw.trim().slice(0, 30) + '」這個型號 🤔\n請再輸入一次，例：A55、S24 Ultra、Reno12 F\n（或直接描述狀況，師傅會回覆您）');
+  autoLog_(store.branch, raw.slice(0, 40), 'LINE估價：找不到', w.item);
+  return true;
 }
 // 編輯器執行：檢查價目表讀不讀得到（看執行紀錄）
 function testPrices() {
@@ -2353,6 +2645,9 @@ function quoteEvent_(ev, token, props) {
     // 🙋 手動聊天：「手動 王小明」→ 機器人先不回這位客人；「自動 王小明」恢復（見 manualCmd_）
     var mcr = manualCmd_(uid, text) || menuCmd_(uid, text);
     if (mcr) { reply_(ev.replyToken, token, mcr); return; }
+    // 💰 師傅報價存起來：「報價」看名單、「報價 2 1200」「報價 王小明 三星A55 原裝電池 1200」→ 客人打「預約」就跳填好的預約表單（見 staffQuoteCmd_）
+    var sqr = staffQuoteCmd_(uid, text);
+    if (sqr) { reply_(ev.replyToken, token, sqr); return; }
     // 📞 電話預約：「電話預約 德賢 王先生 0912… iPhone 15 換電池 11/28 15:00」
     var who0 = uid === owner ? 'LINE:老闆' : 'LINE:店員' + uid.slice(-4);
     if (/^\s*(📞\s*)?(電話)?預約/.test(text)) { phoneBookingBot_(ev, token, who0, text); return; }

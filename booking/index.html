@@ -68,6 +68,7 @@ textarea{min-height:70px;resize:vertical}
 
   <div class="card">
     <h2>手機與問題</h2>
+    <div id="quote" style="display:none;background:#fff6e0;border:1px solid #ffc928;border-radius:10px;padding:10px 12px;margin-bottom:10px;font-weight:700"></div>
     <label>品牌＋型號 <span class="req">*</span></label>
     <input id="model" placeholder="例：iPhone 13 / Samsung A52">
     <label>問題（可複選）<span class="req">*</span></label>
@@ -177,12 +178,20 @@ function renderSlots() {
 
 // 預填：LINE 聊天室判讀客人訊息後帶入 ?date=YYYY-MM-DD&issue=battery,screen&model=...
 const ISSUE_CODE = { battery: '換電池', screen: '螢幕維修', port: '尾插／充電', water: '泡水', board: '不開機／主機板', camera: '鏡頭', other: '其他' };
-let prefilled = false;
+let prefilled = false, quote = '';
 function applyPrefill() {
   if (prefilled) return;
   const p = params();
-  if (!p.get('date') && !p.get('issue') && !p.get('model')) return;
+  if (!p.get('date') && !p.get('issue') && !p.get('model') && !p.get('price')) return;
   prefilled = true;
+  // 師傅報價（店員私訊機器人「報價 客人 金額」→ 客人打「預約」帶進來）
+  const pr = (p.get('price') || '').replace(/[^\d～~\-]/g, '');
+  if (pr) {
+    quote = pr + (p.get('item') ? `（${p.get('item').slice(0, 30)}）` : '');
+    const money = /^\d+$/.test(pr) ? 'NT$ ' + Number(pr).toLocaleString() : pr + ' 元';
+    $('quote').textContent = `💰 師傅報價：${money}${p.get('item') ? '｜' + p.get('item').slice(0, 30) : ''}`;
+    $('quote').style.display = 'block';
+  }
   (p.get('issue') || '').split(',').map(c => ISSUE_CODE[c]).filter(Boolean).forEach(t => {
     pickedIssues.add(t);
     const el = document.querySelector(`.chip[data-v="${t}"]`); if (el) el.classList.add('on');
@@ -229,6 +238,7 @@ async function submit() {
     `電話：${phone}`,
     `機型：${model}`,
     `問題：${[...pickedIssues].join('、')}`,
+    quote ? `報價：${quote}` : '',
     `希望時間：${when}`,
     note ? `備註：${note}` : '',
   ].filter(Boolean).join('\n');
