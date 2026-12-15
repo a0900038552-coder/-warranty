@@ -563,7 +563,7 @@ async function syncCreditPost(id, r) {
     return;
   }
   if (mine.length) return;                                 // 已經歸檔過了
-  const sup = m[1].trim(), same = c => { const a = String(c.supplier || '').trim(); return a === sup || a.includes(sup) || sup.includes(a); };
+  const nm = x => String(x || '').replace(/\s+/g, ''), sup = nm(m[1]), same = c => nm(c.supplier) === sup;   // 廠商名稱要完全一樣（只忽略空白），避免名字互相包含的兩家混在一起
   const open = notesC.filter(c => !c.done && c.branch === r.branch && c.supplier && same(c));
   if (!open.length) { toast(`⚠️ 找不到「${sup}」還沒歸檔的購物金（請確認廠商名稱跟退貨／待辦裡一樣）`); return; }
   const p = pickPost(open, amt);
