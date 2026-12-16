@@ -58,6 +58,12 @@ textarea{min-height:70px;resize:vertical}
 <main id="form">
   <div class="notice" id="notice"></div>
 
+  <div class="card" id="storeCard" style="display:none">
+    <h2>選擇門市</h2>
+    <div class="chips" id="storePick"></div>
+    <p class="hint">楠梓店：高雄市楠梓區楠梓路10號　德賢店：高雄市楠梓區德賢路258號</p>
+  </div>
+
   <div class="card">
     <h2>聯絡資料</h2>
     <label>姓名 <span class="req">*</span></label>
@@ -75,6 +81,7 @@ textarea{min-height:70px;resize:vertical}
     <div class="chips" id="issues"></div>
     <label>補充說明</label>
     <textarea id="note" placeholder="例：螢幕右下角破裂、電池健康度 75%…"></textarea>
+    <input id="hp" tabindex="-1" autocomplete="off" style="position:absolute;left:-9999px;width:1px;height:1px" aria-hidden="true">
   </div>
 
   <div class="card">
@@ -89,7 +96,7 @@ textarea{min-height:70px;resize:vertical}
 <div class="done" id="done">
   <div class="ok">✓</div>
   <h2>預約已送出</h2>
-  <p>門市確認後會在 LINE 與您聯繫，請留意訊息。</p>
+  <p id="doneMsg">門市確認後會在 LINE 與您聯繫，請留意訊息。</p>
 </div>
 
 <div class="bar" id="bar"><button id="submit">送出預約</button></div>
@@ -135,6 +142,21 @@ function readStore() {
   const s = params().get('store');
   if (STORES[s]) storeKey = s;
   $('storeTag').textContent = STORES[storeKey];
+}
+// 網頁模式：不在 LINE 裡打開（例如 FB 粉專、Messenger、官網）→ 直接送到 GAS，門市打電話確認；不靠 LINE 身分
+const WEB_MODE = !/\bLine\//i.test(navigator.userAgent) || params().get('src') === 'fb';
+let storePicked = false;
+function storePicker() {
+  storePicked = STORES[params().get('store')] != null;
+  $('storeCard').style.display = 'block';
+  $('storePick').innerHTML = Object.keys(STORES).map(k => `<span class="chip${storePicked && k === storeKey ? ' on' : ''}" data-k="${k}">${STORES[k]}</span>`).join('');
+  if (!storePicked) $('storeTag').textContent = '請選擇門市';
+  $('storePick').onclick = async e => {
+    const c = e.target.closest('.chip'); if (!c) return;
+    storeKey = c.dataset.k; storePicked = true; $('storeTag').textContent = STORES[storeKey];
+    document.querySelectorAll('#storePick .chip').forEach(x => x.classList.toggle('on', x === c));
+    await loadBlocks();
+  };
 }
 
 function buildUI() {
@@ -243,6 +265,7 @@ async function submit() {
     note ? `備註：${note}` : '',
   ].filter(Boolean).join('\n');
 
+  if (WEB_MODE) return submitWeb({ name, phone, model, issues: [...pickedIssues].join('、'), wish: when, note, quote });
   $('submit').disabled = true; $('submit').textContent = '送出中…';
   try {
     await liff.sendMessages([{ type: 'text', text }]);
@@ -253,11 +276,25 @@ async function submit() {
     fail('送出失敗，請從店家 LINE 聊天室內的「立即預約」重新開啟（' + (e.message || e) + '）');
   }
 }
+async function submitWeb(f) {
+  if (!storePicked) return fail('請先選擇門市');
+  $('submit').disabled = true; $('submit').textContent = '送出中…';
+  let r;
+  try {
+    r = await fetch(GAS_URL + '?action=webBooking', { method: 'POST', headers: { 'Content-Type': 'text/plain;charset=utf-8' },
+      body: JSON.stringify({ ...f, store: storeKey, src: (params().get('src') || 'web').slice(0, 20), hp: $('hp').value }) }).then(x => x.json());
+  } catch (e) { r = { ok: false, error: '網路不穩，請再按一次送出' }; }
+  if (!r.ok) { $('submit').disabled = false; $('submit').textContent = '送出預約'; return fail(r.error || '送出失敗，請稍後再試'); }
+  $('doneMsg').textContent = `${STORES[storeKey]}門市人員確認時段後，會打電話（${f.phone}）跟您聯繫，請留意來電 🙏`;
+  $('form').style.display = 'none'; $('bar').style.display = 'none'; $('done').style.display = 'block';
+  window.scrollTo(0, 0);
+}
 function fail(m) { $('err').textContent = '⚠️ ' + m; $('err').scrollIntoView({ behavior: 'smooth', block: 'center' }); }
 
 (async () => {
-  readStore(); buildUI(); await loadBlocks(); applyPrefill();
+  readStore(); if (WEB_MODE) storePicker(); buildUI(); await loadBlocks(); applyPrefill();
   $('submit').onclick = submit;
+  if (WEB_MODE) return;   // 不在 LINE 裡：不用 LIFF，送出改走網頁
   try {
     await liff.init({ liffId: LIFF_ID });
     const before = storeKey; readStore(); if (storeKey !== before) await loadBlocks();

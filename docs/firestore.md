@@ -36,6 +36,8 @@
 同時寫一份到 Google 試算表（指令碼屬性 `BOOKING_SHEET_ID`）。
 **📞 電話預約**：`source: 'phone'`、`lineUserId: ''`、`via`（`web`＝保固系統「📞 新增電話預約」／`bot`＝私訊復原者Ai機器人）、`createdBy`（員工 Email 或 `LINE:老闆`／`LINE:店員xxxx`）；建立時直接 `status: 'confirmed'`、`confirmedTime`＝`wish`，可帶 `price`。沒有 LINE → 任何操作都不傳訊息；改時間用 `reschedule`（直接改 `confirmedTime`）。
 
+**🌐 網頁預約**（預約表單在 LINE 以外打開，例如 FB 粉專 Muse AI 給的連結；GAS `webBooking_`）：`source: 'web'`、`lineUserId: ''`、`via`（網址 `src` 參數，`fb`＝FB 粉專，其他＝`web`）、`status: 'pending'`，可帶 `price`。門市打電話確認後按「✅ 已電話確認」（`confirm`，不傳 LINE）；建立時用復原者Ai通知老闆。
+
 ### `slot_blocks` — 不開放預約的時段
 `branch`, `date`, `slot`, `by`, `at`。LIFF 表單經 GAS `?action=blocks&store=` 讀取。
 
