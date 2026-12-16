@@ -54,7 +54,7 @@
 | `warranty-branch.html` | 小港・瑞隆・屏東分店保固系統 |
 | `staff-system.html` | 內部系統 V2（員工、請假、公告、庫存調撥、薪資…）|
 | `checkin.html` | 打卡機（`attendance`） |
-| `booking/index.html` | LINE LIFF 預約表單（圖文選單「立即預約」），送出後由 GAS 建立 `bookings` |
+| `booking/index.html` | LINE LIFF 預約表單（圖文選單「立即預約」），送出後由 GAS 建立 `bookings`；在 LINE 以外打開（FB 粉專給的連結 `?src=fb&store=nanzi\|dexian`）會變網頁模式：可選門市、直接送 GAS `webBooking_`，門市打電話確認 |
 | `sell/index.html` | 舊手機收購估價（含 iPhone，**只從 LINE 給連結，不放官網**）：`?store=nanzi\|dexian`，選機型／容量／外觀等看參考收購價 → 一鍵傳「【中古機估價】」到該店 LINE → GAS `buyQuote_` 回估價卡。價格在維修價目表試算表的「中古機收購」「收購扣款」分頁 |
 | `booking/order.html` | 中古機線上訂單：`?t=` 填單（檢測報告、IMEI 只顯示末 4 碼、流程、注意事項、禮包、付款方式、同意）→ GAS 建 `reservations`；`?k=` 查看訂單／下載 PDF |
 | `dm/` | 2026 秋冬配件 DM 網頁＋圖 |

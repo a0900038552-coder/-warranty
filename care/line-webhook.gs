@@ -65,6 +65,10 @@ function doPost(e) {
     if (p.action === 'usedPhoto') return json_(usedPhoto_(JSON.parse(e.postData.contents || '{}')));
     if (p.action === 'resv') return json_(resvAction_(JSON.parse(e.postData.contents || '{}')));
     if (p.action === 'orderSubmit') return json_(orderSubmit_(JSON.parse(e.postData.contents || '{}')));
+    if (p.action === 'webBooking') {   // 預約表單在 LINE 以外打開（FB 粉專、官網）送出
+      try { return json_(webBooking_(JSON.parse(e.postData.contents || '{}'))); }
+      catch (err) { console.error(err); return json_({ ok: false, error: '系統忙碌，請稍後再試，或直接打電話給門市' }); }
+    }
     if (p.store === 'quote') { handleQuoteWebhook_(p, JSON.parse(e.postData.contents || '{}')); return ok_(); }
     var store = STORES[p.store];
     if (!store) return ok_();
@@ -2379,6 +2383,54 @@ function phoneBookingWeb_(req) {
   if (!f.wish) return { ok: false, error: '請選日期' };
   var r = createPhoneBooking_(f, email, 'web');
   return { ok: true, id: r.id, watch: r.watch ? watchText_(r.watch) : '' };
+}
+
+/* ───────── 網頁預約（不在 LINE 裡打開預約表單，例如 FB 粉專 Muse AI 給的連結）─────────
+ * 客人沒有 LINE 身分 → 寫進 bookings（source: 'web'、待確認），門市打電話確認；同時用復原者Ai通知老闆。
+ * 公開入口：擋機器人（隱藏欄位 hp）、同一支電話 10 分鐘 1 次、全部 1 小時最多 30 筆。
+ */
+function webBooking_(b) {
+  if (b.hp) return { ok: true };   // 機器人亂填隱藏欄位：假裝成功
+  var store = STORES[b.store];
+  if (!store || !storeKey_(store) || ['nanzi', 'dexian'].indexOf(b.store) < 0) return { ok: false, error: '請選擇門市' };
+  var f = { name: String(b.name || '').trim().slice(0, 30), phone: normPhone_(b.phone), model: String(b.model || '').trim().slice(0, 60),
+    issues: String(b.issues || '').trim().slice(0, 100), wish: String(b.wish || '').trim().slice(0, 60), note: String(b.note || '').trim().slice(0, 300),
+    quote: String(b.quote || '').trim().slice(0, 60), src: String(b.src || 'web').replace(/[^\w-]/g, '').slice(0, 20) || 'web' };
+  if (!f.name) return { ok: false, error: '請填寫姓名' };
+  if (!/^09\d{8}$/.test(f.phone)) return { ok: false, error: '手機號碼格式應為 09 開頭 10 碼' };
+  if (!f.model) return { ok: false, error: '請填寫手機品牌與型號' };
+  if (!f.issues) return { ok: false, error: '請至少選一個問題' };
+  if (!/^\d{4}\/\d{1,2}\/\d{1,2}/.test(f.wish)) return { ok: false, error: '請選擇希望的日期與時段' };
+  var cache = CacheService.getScriptCache();
+  if (cache.get('wb_' + f.phone)) return { ok: false, error: '這支電話剛剛已經送出預約了，門市會盡快打電話跟您確認 🙏' };
+  var n = Number(cache.get('wb_count') || 0);
+  if (n >= 30) return { ok: false, error: '目前預約太多，請稍後再試，或直接打電話給門市' };
+  cache.put('wb_count', String(n + 1), 3600);
+  cache.put('wb_' + f.phone, '1', 600);
+  var price = f.quote.replace(/[（(].*$/, '').replace(/[^\d～~\-]/g, '').replace(/[~\-]/g, '～');
+  var srcZh = f.src === 'fb' ? 'FB 粉專' : '網頁';
+  var now = new Date().toISOString();
+  var note = [f.note, f.quote ? '師傅報價：' + f.quote : ''].filter(Boolean).join('\n');
+  var doc = { branch: store.branch, store: b.store, lineUserId: '', source: 'web', via: f.src,
+    name: f.name, phone: f.phone, model: f.model, issues: f.issues, wish: f.wish, note: note,
+    status: 'pending', createdAt: now };
+  if (price) doc.price = price;
+  var id = createDoc_('bookings', doc);
+  var sid = PropertiesService.getScriptProperties().getProperty('BOOKING_SHEET_ID');
+  if (sid) {
+    try {
+      SpreadsheetApp.openById(sid).getSheets()[0].appendRow([
+        Utilities.formatDate(new Date(), 'Asia/Taipei', 'yyyy/MM/dd HH:mm'), store.branch,
+        f.name, "'" + f.phone, f.model, f.issues, f.wish, ('🌐' + srcZh + '預約 ' + note.replace(/\n/g, '／')).trim(), '待確認', id ]);
+    } catch (err) { console.error('網頁預約寫入試算表失敗：' + err); }
+  }
+  var w = null; try { w = watchOf_(f.phone); } catch (e) {}
+  try {
+    notifyOwner_('🌐 新的' + srcZh + '預約（' + store.branch + '）\n\n👤 ' + f.name + '　📞 ' + f.phone + '\n📱 ' + f.model + '｜' + f.issues +
+      '\n🕐 ' + f.wish + (note ? '\n📝 ' + note : '') + (w ? '\n\n' + watchText_(w) : '') +
+      '\n\n客人沒有 LINE，請打電話確認後，到保固系統「預約管理」按「已電話確認」。');
+  } catch (err) { console.error(err); }
+  return { ok: true, id: id };
 }
 
 /* 入口 2：私訊復原者Ai機器人（只有老闆、已登記的店員） */

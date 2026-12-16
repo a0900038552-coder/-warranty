@@ -999,7 +999,7 @@ const blockId = (br, d, slot) => `${br}_${ymd(d)}_${slot}`;
 // 統一預約狀態：沒有 LINE 的＝電話預約；狀態空白或寫法不同時，電話預約當「已確認」、其他當「待確認」（才不會只在「全部」看得到）
 const BK_KNOWN = ['pending', 'proposed', 'confirmed', 'declined', 'done', 'noshow', 'cancelled'];
 function normBk(b) {
-  if (!b.lineUserId) b.source = 'phone';
+  if (!b.lineUserId && b.source !== 'web') b.source = 'phone';   // web＝FB 粉專／網頁送出的預約：沒有 LINE、待門市打電話確認
   const st = String(b.status || '').trim().toLowerCase();
   b.status = BK_KNOWN.includes(st) ? st : st === 'canceled' ? 'cancelled' : b.source === 'phone' ? 'confirmed' : 'pending';
   return b;
@@ -1023,7 +1023,8 @@ function renderBookings() {
     const time = b.confirmedTime || b.proposedTime || b.wish;
     const other = b.branch === '楠梓店' ? '德賢店' : '楠梓店';
     const phoneActs = `<button class="btn btn-dark" data-bk="done" data-id="${b.id}">已完成</button><button class="btn btn-ghost" data-bk="noshow" data-id="${b.id}">未到</button><button class="btn btn-ghost" data-bk="reschedule" data-id="${b.id}">🕐 改時間</button><button class="btn btn-ghost" data-bk="transfer" data-id="${b.id}">🔀 轉到${other}</button><button class="btn btn-ghost" data-bk="cancel" data-id="${b.id}">🗑 取消</button>`;
-    const acts = b.source === 'phone' ? (['pending', 'confirmed'].includes(b.status) ? phoneActs : '') : {
+    const webActs = `<button class="btn btn-primary" data-bk="confirm" data-id="${b.id}">✅ 已電話確認</button><button class="btn btn-ghost" data-bk="reschedule" data-id="${b.id}">🕐 改時間</button><button class="btn btn-ghost" data-bk="transfer" data-id="${b.id}">🔀 轉到${other}</button><button class="btn btn-ghost" data-bk="cancel" data-id="${b.id}">🗑 取消</button>`;
+    const acts = b.source === 'web' && b.status === 'pending' ? webActs : b.source === 'web' ? (b.status === 'confirmed' ? phoneActs : '') : b.source === 'phone' ? (['pending', 'confirmed'].includes(b.status) ? phoneActs : '') : {
       pending: `<button class="btn btn-primary" data-bk="confirm" data-id="${b.id}">✅ 確認</button><button class="btn btn-dark" data-bk="propose" data-id="${b.id}">🔄 改時間</button><button class="btn btn-ghost" data-bk="decline" data-id="${b.id}">婉拒</button><button class="btn btn-ghost" data-bk="transfer" data-id="${b.id}">🔀 轉到${b.branch === '楠梓店' ? '德賢店' : '楠梓店'}</button><button class="btn btn-ghost" data-bk="cancel" data-id="${b.id}">🗑 取消（不通知）</button>`,
       proposed: `<button class="btn btn-ghost" data-bk="confirm" data-id="${b.id}">客人電話確認了</button><button class="btn btn-ghost" data-bk="propose" data-id="${b.id}">再改時間</button><button class="btn btn-ghost" data-bk="decline" data-id="${b.id}">婉拒</button><button class="btn btn-ghost" data-bk="transfer" data-id="${b.id}">🔀 轉到${b.branch === '楠梓店' ? '德賢店' : '楠梓店'}</button><button class="btn btn-ghost" data-bk="cancel" data-id="${b.id}">🗑 取消（不通知）</button>`,
       confirmed: `<button class="btn btn-dark" data-bk="done" data-id="${b.id}">已完成</button><button class="btn btn-ghost" data-bk="noshow" data-id="${b.id}">未到</button><button class="btn btn-ghost" data-bk="propose" data-id="${b.id}">改時間</button><button class="btn btn-ghost" data-bk="transfer" data-id="${b.id}">🔀 轉到${b.branch === '楠梓店' ? '德賢店' : '楠梓店'}</button><button class="btn btn-ghost" data-bk="cancel" data-id="${b.id}">🗑 取消（不通知）</button>`
@@ -1031,7 +1032,7 @@ function renderBookings() {
     return `<div class="bk ${b.status}${b.source === 'phone' ? ' phone' : ''}">
       <div class="bk-top"><div><div class="bk-time">${esc(time)}</div>
         <div class="bk-meta">${b.status === 'proposed' ? '原希望：' + esc(b.wish) + '　→ 已提議新時間，等客人按接受' : ''}</div></div>
-        <span>${b.source === 'phone' ? '<span class="chip chip-phone">📞 電話預約</span> ' : ''}<span class="badge" style="background:${BK_COLOR[b.status]};color:#fff">${BK_ZH[b.status] || b.status}</span></span></div>
+        <span>${b.source === 'phone' ? '<span class="chip chip-phone">📞 電話預約</span> ' : b.source === 'web' ? `<span class="chip chip-phone">🌐 ${b.via === 'fb' ? 'FB 粉專' : '網頁'}預約・沒有 LINE，請打電話</span> ` : ''}<span class="badge" style="background:${BK_COLOR[b.status]};color:#fff">${BK_ZH[b.status] || b.status}</span></span></div>
       <div style="margin-top:6px"><b>${esc(b.name)}</b>　<a href="tel:${esc(b.phone)}">${esc(b.phone)}</a> <span data-watch="${esc(b.phone)}"></span>　${esc(b.branch)}${b.price ? `　<b style="color:var(--green)">💰 預估 ${esc(/^\d+$/.test(b.price) ? 'NT$ ' + Number(b.price).toLocaleString() : b.price)}</b>` : ''}${b.transferredFrom ? `<span style="color:#6b7280;font-size:12px">（從${esc(b.transferredFrom)}轉來）</span>` : ''}</div>
       <div>📱 ${esc(b.model)}｜${esc(b.issues)}</div>
       ${b.note ? `<div class="bk-meta">備註：${esc(b.note)}</div>` : ''}
@@ -1086,9 +1087,9 @@ $('bkList').addEventListener('click', async e => {
   const type = btn.dataset.bk, req = { id: b.id, type };
   if (type === 'confirm') {
     const t = b.proposedTime && b.status === 'proposed' ? b.proposedTime : b.wish;
-    if (!await ask(`確認預約並用 LINE 通知 ${b.name}？\n\n時間：${t}`)) return;
+    if (!await ask(b.source === 'web' ? `已經打電話跟 ${b.name} 確認好了嗎？\n\n時間：${t}\n（客人沒有 LINE，不會傳訊息；時間不同請改用「改時間」）` : `確認預約並用 LINE 通知 ${b.name}？\n\n時間：${t}`)) return;
     // 預估金額：會寫在給客人的確認訊息裡（可空白；可打區間，例 1500～2000）
-    const pr = await askText(`預估金額（會一起傳給客人，可空白）\n例：1800　或　1500～2000\n\n${b.model || ''}｜${b.issues || ''}`, b.price || '');
+    const pr = b.source === 'web' ? (b.price || '') : await askText(`預估金額（會一起傳給客人，可空白）\n例：1800　或　1500～2000\n\n${b.model || ''}｜${b.issues || ''}`, b.price || '');
     if (pr === null) return;
     req.time = t; req.price = pr.trim().replace(/[元$＄]|NT\$?/gi, '').trim();
   } else if (type === 'propose') {
@@ -1103,7 +1104,7 @@ $('bkList').addEventListener('click', async e => {
     const to = b.branch === '楠梓店' ? '德賢店' : '楠梓店';
     if (!await ask(`把 ${b.name} 的預約從「${b.branch}」轉到「${to}」？\n\n時間不變：${b.confirmedTime || b.proposedTime || b.wish}`, { ok: '轉過去', danger: false })) return;
     req.to = to;
-    req.notify = b.source === 'phone' ? false : await ask(`要用 LINE 通知 ${b.name} 改到${to}嗎？\n\n（會傳一則訊息，用掉 1 則訊息額度；已經電話講好的可以不通知）`, { ok: '通知客人', cancel: '不用通知', danger: false });
+    req.notify = b.source === 'phone' || b.source === 'web' ? false : await ask(`要用 LINE 通知 ${b.name} 改到${to}嗎？\n\n（會傳一則訊息，用掉 1 則訊息額度；已經電話講好的可以不通知）`, { ok: '通知客人', cancel: '不用通知', danger: false });
   } else if (type === 'cancel') {
     if (!await ask(`取消 ${b.name} 的預約？\n\n只會改成「已取消」，不會傳 LINE 給客人、不扣訊息額度。`)) return;
   }
@@ -1117,7 +1118,7 @@ $('bkList').addEventListener('click', async e => {
       addWatch(db, auth.currentUser.email, { phone: b.phone, name: b.name, branch: b.branch, type: '預約未到', note: `預約 ${b.confirmedTime || b.wish || ''}（${b.model || ''} ${b.issues || ''}）`.trim(), ref: 'booking:' + b.id })
         .then(() => toast('已標記未到，並記到「⚠️ 注意客人」')).catch(() => {});
     }
-    toast(type === 'transfer' ? `🔀 已轉到${req.to}${req.notify ? '，並用 LINE 通知客人' : '（未通知客人）'}` : ['done', 'noshow', 'cancel', 'reschedule'].includes(type) || b.source === 'phone' ? '已更新（電話預約不會傳 LINE）' : '✅ 已用 LINE 通知客人');
+    toast(type === 'transfer' ? `🔀 已轉到${req.to}${req.notify ? '，並用 LINE 通知客人' : '（未通知客人）'}` : ['done', 'noshow', 'cancel', 'reschedule'].includes(type) || b.source === 'phone' || b.source === 'web' ? '已更新（客人沒有 LINE，不會傳訊息）' : '✅ 已用 LINE 通知客人');
   } catch (er) {
     toast('⚠️ ' + er.message);
     btn.closest('.row-actions')?.querySelectorAll('button').forEach(x => x.disabled = false);
