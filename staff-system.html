@@ -172,9 +172,7 @@
     </div>
     <div class="field"><label>身分</label>
       <select id="reg-role">
-        <option value="staff">一般員工</option>
-        <option value="store_manager">店長</option>
-        <option value="regional_manager">區經理</option>
+        <option value="staff">一般員工（店長／區經理請註冊後由主管在「員工管理」調整）</option>
       </select>
     </div>
     <div class="field"><label>Email</label><input id="reg-email" type="email" placeholder="設定登入用 email"></div>
@@ -1554,7 +1552,7 @@ function loadLeaveRequests(){
         const div = document.createElement('div');
         div.className = 'item' + (unseen ? ' unseen' : '');
         div.innerHTML = `
-          <div class="item-head"><strong>${d.name} · ${d.store} · ${d.type}</strong><span class="badge ${statusClass}">${statusLabel}</span></div>
+          <div class="item-head"><strong>${escapeHtml(d.name)} · ${escapeHtml(d.store)} · ${escapeHtml(d.type)}</strong><span class="badge ${statusClass}">${statusLabel}</span></div>
           <div class="item-meta">${d.start} ~ ${d.end}${d.reason ? ' · '+escapeHtml(d.reason) : ''}</div>
           ${d.photoData ? `<img src="${d.photoData}" class="leave-photo-thumb" onclick="event.stopPropagation();openPhoto('${d.photoData}')">` : ''}
           ${isManager(CURRENT_USER.role) && d.status==='pending' ? `
@@ -1658,7 +1656,7 @@ function openDayEditor(dateStr){
   else {
     html += entries.map(([id,l])=>`
       <div class="item">
-        <div class="item-head"><strong>${l.name} · ${l.type}</strong><span class="badge ${l.status==='approved'?'approved':l.status==='rejected'?'rejected':'pending'}">${l.status==='approved'?'已核准':l.status==='rejected'?'已拒絕':'待審核'}</span></div>
+        <div class="item-head"><strong>${escapeHtml(l.name)} · ${escapeHtml(l.type)}</strong><span class="badge ${l.status==='approved'?'approved':l.status==='rejected'?'rejected':'pending'}">${l.status==='approved'?'已核准':l.status==='rejected'?'已拒絕':'待審核'}</span></div>
         <div class="item-meta">${l.start} ~ ${l.end}${l.reason ? ' · '+escapeHtml(l.reason) : ''}</div>
         ${isManager(CURRENT_USER.role) ? `
         <div class="item-actions">

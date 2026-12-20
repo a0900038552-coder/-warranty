@@ -54,6 +54,7 @@
 | `warranty-branch.html` | 小港・瑞隆・屏東分店保固系統 |
 | `staff-system.html` | 內部系統 V2（員工、請假、公告、庫存調撥、薪資…）|
 | `checkin.html` | 打卡機（`attendance`） |
+| `firestore-staff.rules` | 舊專案 `warranty-system-4d18d`（員工系統、打卡機、舊保固）的資料庫規則：權限在資料庫擋（自行註冊只能是待審核一般員工、員工資料與薪資只給主管、打卡用伺服器時間）。要到 Firebase 主控台手動發布 |
 | `booking/index.html` | LINE LIFF 預約表單（圖文選單「立即預約」），送出後由 GAS 建立 `bookings`；在 LINE 以外打開（FB 粉專給的連結 `?src=fb&store=nanzi\|dexian`）會變網頁模式：可選門市、直接送 GAS `webBooking_`，門市打電話確認 |
 | `sell/index.html` | 舊手機收購估價（含 iPhone，**只從 LINE 給連結，不放官網**）：`?store=nanzi\|dexian`，選機型／容量／外觀等看參考收購價 → 一鍵傳「【中古機估價】」到該店 LINE → GAS `buyQuote_` 回估價卡。價格在維修價目表試算表的「中古機收購」「收購扣款」分頁 |
 | `booking/order.html` | 中古機線上訂單：`?t=` 填單（檢測報告、IMEI 只顯示末 4 碼、流程、注意事項、禮包、付款方式、同意）→ GAS 建 `reservations`；`?k=` 查看訂單／下載 PDF |
@@ -67,7 +68,7 @@
 5. **省讀取額度**：不要每次開頁就整批 `getDocs`；很少變動的資料用 `cachedDocs()`，即時資料用條件查詢（例如只查當月 `bm`）。
 6. **確認視窗一律用 `ask()`**，不要用 `confirm()` / `alert()`。
 7. **CARE+ 新系統和舊保固系統分開**，不要為了新功能去改 `warranty-system.html`。
-8. `line-webhook.gs` 改完要提醒老闆：**貼到 Apps Script → 部署新版本**；`firestore.rules` 改完要提醒**到 Firebase 主控台發布**。
+8. `line-webhook.gs` 改完要提醒老闆：**貼到 Apps Script → 部署新版本**；`firestore.rules`、`firestore-staff.rules` 改完要提醒**到 Firebase 主控台發布**（兩個是不同專案）。
 9. 機密（LINE token、機器人密碼）放 GAS 指令碼屬性，**不要寫進程式碼**（這個 repo 是公開的）。
 10. 介面文字一律繁體中文、台灣用語；給老闆看的提示要白話。
 11. 新增員工帳號：Email 要加進 `firestore.rules` 白名單才進得去，並在 `care/pin.js` 的 `HOME` 設定他的預設分店（GAS 的 `ALLOWED_EMAILS` 也要加）。

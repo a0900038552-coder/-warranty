@@ -1,0 +1,120 @@
+rules_version = '2';
+// 舊專案 warranty-system-4d18d 的資料庫規則：員工系統 staff-system.html、打卡機 checkin.html、舊保固 warranty-system.html
+// （這份要到 Firebase 主控台 → warranty-system-4d18d → Firestore → 規則，整份貼上 → 發布；push 不會生效）
+//
+// 重點：權限不能只靠畫面，要在這裡擋。
+// - 自己註冊的帳號只能建立「待審核、一般員工」的資料，主管核准（狀態改在職）前什麼都讀不到
+// - 員工資料（含身分證、底薪）、薪資只有店長／區經理看得到
+// - 打卡時間一律是伺服器時間；補打卡只有主管能寫
+// - 角色、狀態、底薪只有主管能改
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    function signedIn() { return request.auth != null; }
+    function me() { return get(/databases/$(database)/documents/employees/$(request.auth.uid)).data; }
+    function hasProfile() { return signedIn() && exists(/databases/$(database)/documents/employees/$(request.auth.uid)); }
+    // 在職：舊資料可能沒有 status 欄位，網頁當成在職，這裡也一樣
+    function isActive() { return hasProfile() && !(me().get('status', '在職') in ['待審核', '離職', '拒絕']); }
+    function isManager() { return isActive() && me().get('role', '') in ['store_manager', 'regional_manager']; }
+    function newData() { return request.resource.data; }
+    function onlyChanged(keys) { return newData().diff(resource.data).affectedKeys().hasOnly(keys); }
+    function mine() { return newData().uid == request.auth.uid; }
+
+    // ── 員工資料：本人看自己；主管看全部、改全部 ──
+    match /employees/{uid} {
+      allow read: if signedIn() && (uid == request.auth.uid || isManager());
+      // 註冊：只能建自己的、狀態待審核、一般員工、預設底薪（店長／區經理由主管在「員工管理」改）
+      allow create: if signedIn() && uid == request.auth.uid
+        && newData().keys().hasOnly(['name', 'store', 'role', 'email', 'status', 'baseSalary', 'createdAt'])
+        && newData().status == '待審核' && newData().role == 'staff' && newData().baseSalary == 29500
+        && newData().name is string && newData().name.size() <= 30
+        && newData().store in ['楠梓店', '德賢店'];
+      allow update, delete: if isManager();
+    }
+
+    // ── 薪資：只有主管 ──
+    match /salary_records/{id} {
+      allow read, write: if isManager();
+    }
+
+    // ── 打卡：員工只能打自己的卡、時間一定是伺服器現在時間；補打卡（自訂時間）只有主管 ──
+    match /attendance/{id} {
+      allow read: if isManager() || (isActive() && resource.data.uid == request.auth.uid);
+      allow create: if isManager()
+        || (isActive() && mine() && newData().createdAt == request.time && !('manual' in newData().keys()));
+      allow update, delete: if isManager();
+    }
+
+    // ── 假單：大家看得到（行事曆）；自己請自己的；核准、編輯、刪除只有主管 ──
+    match /leave_requests/{id} {
+      allow read: if isActive();
+      allow create: if isManager()
+        || (isActive() && mine() && (newData().status == 'pending' || (newData().status == 'approved' && newData().type == '排休調整')));
+      allow update: if isManager()
+        || (isActive() && onlyChanged(['seenByRequester']))
+        || (isActive() && resource.data.uid == request.auth.uid && onlyChanged(['calendarEventId']));
+      allow delete: if isManager();
+    }
+
+    // ── 公告：主管發；員工只能記錄「自己」已讀／簽名 ──
+    match /announcements/{id} {
+      allow read: if isActive();
+      allow create, delete: if isManager();
+      allow update: if isManager()
+        || (isActive() && onlyChanged(['reads', 'confirms'])
+            && newData().get('reads', {}).diff(resource.data.get('reads', {})).affectedKeys().hasOnly([request.auth.uid])
+            && newData().get('confirms', {}).diff(resource.data.get('confirms', {})).affectedKeys().hasOnly([request.auth.uid]));
+    }
+
+    // ── 內部信件：寄件人要是自己；員工只能寄給管理層；已讀狀態大家可改 ──
+    match /internal_mails/{id} {
+      allow read: if isActive();
+      allow create: if isActive() && newData().senderUid == request.auth.uid
+        && (isManager() || newData().direction == 'to_management');
+      allow update: if isManager() || (isActive() && onlyChanged(['status', 'readAt']));
+      allow delete: if isManager();
+    }
+
+    // ── 申請專區、離職申請：送自己的；審核只有主管 ──
+    match /staff_requests/{id} {
+      allow read: if isManager() || (isActive() && resource.data.uid == request.auth.uid);
+      allow create: if isManager() || (isActive() && mine() && newData().status == 'pending');
+      allow update, delete: if isManager();
+    }
+    match /resignation_requests/{id} {
+      allow read, update, delete: if isManager();
+      allow create: if isManager() || (isActive() && mine() && newData().status == 'pending');
+    }
+
+    // ── 庫存、調貨：在職員工都能用；調貨核銷只有主管 ──
+    match /inventory_items/{id} {
+      allow read, create, update: if isActive();
+      allow delete: if isManager();
+    }
+    match /inventory_transactions/{id} {
+      allow read, create: if isActive();
+      allow update, delete: if isManager();
+    }
+    match /material_transfers/{id} {
+      allow read, create: if isActive();
+      allow update, delete: if isManager();
+    }
+
+    // ── 分店設定（WiFi、座標）、公休／颱風假：大家讀，主管改 ──
+    match /store_settings/{id} {
+      allow read: if isActive();
+      allow write: if isManager();
+    }
+    match /typhoon_days/{id} {
+      allow read: if isActive();
+      allow write: if isManager();
+    }
+
+    // ── 舊保固（warranty-system.html 沒有登入）：照 11/30 決定，台灣時間 2026/12/26 0:00 起鎖住，資料保留 ──
+    match /warranty_records/{id} {
+      allow read, write: if request.time < timestamp.date(2026, 12, 25) + duration.value(16, 'h');
+    }
+
+    // 其他沒列到的一律拒絕
+  }
+}
