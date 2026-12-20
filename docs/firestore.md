@@ -116,6 +116,10 @@ GAS `backupFirestore()` 每月 1 號 03:00 把資料表備份到 Google Drive。
   - `employees.weeklyOff`：固定休假日，數字陣列（0=週日…6=週六），這些日子不算沒打卡
   - `attendance.viaWifi`（是否連店內 WiFi）、`abnormal`／`abnormalReason`（不在店內 WiFi 也不在店附近仍打卡，原因最多 200 字）
   - `store_settings.authorizedIPs`：店內 WiFi 對外 IP，可多個（舊欄位 `authorizedIP` 仍會一起看）
+  - `announcements.important`：重要公告（置頂、員工登入先跳出）；只記 `reads`，2026-12 起不再用 `confirms`（簽名）
+  - `leave_requests.type` 可用：排休調整（畫面顯示「休假」）、特休、補休、事假、病假、生理假、公假、婚假、喪假、其他；主管幫員工排的假直接 `approved`，並記 `scheduledBy`（主管名字）
+  - `internal_mails`：只有寄件人、收件人（`receiverUid`）、主管讀得到；員工寄的 `direction: to_management` 不能帶 `receiverUid`
+  - `inventory_items`、`inventory_transactions`、`material_transfers`：2026-12 停用（改用正航），只剩主管能讀
 - `announcements`, `internal_mails`, `leave_requests`, `resignation_requests`, `staff_requests`, `salary_records`, `typhoon_days`, `inventory_items`, `inventory_transactions`, `material_transfers` — 內部系統 V2（`staff-system.html`）
 
 ## 專案 `warranty-branch-65608`

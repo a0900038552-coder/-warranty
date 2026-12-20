@@ -43,15 +43,16 @@ Google Apps Script，一支程式處理所有 LINE 事件。**改完要手動貼
 - **同業價格**：`WEB_SOURCES`、`refreshWebPrices`（每天 06:00）；傻傻修價目是圖片，價格手動登打在 `SASA_DATA`
 - **圖文選單**：`setupRichMenu`、`createMenu_`
 - **備份／還原**：`backupFirestore`（每月 1 號 03:00）、`restoreBackup_`
+- **員工系統（另一個專案 `warranty-system-4d18d`）**：`staffDigest`（每天 12:00、22:30 推給老闆：沒打卡、異常打卡、待審假單／申請、員工反映未讀；`staffDigestPreview` 只看內容不傳）、`staffMailNotify_`（`?action=staffMail`，員工寄「向上反映」→ 立刻通知老闆＋有設 `HR_EMAIL` 就寄副本；核對員工系統登入身分、每封只通知一次、每人每天最多 10 次）。讀資料用 GAS 擁有者的 Google 權限（`ScriptApp.getOAuthToken`），`appsscript.json` 要有 `https://www.googleapis.com/auth/datastore` 權限
 
 ## 指令碼屬性（機密，不寫進程式碼）
-`BOT_PASSWORD`、`NANZI_TOKEN`、`DEXIAN_TOKEN`、`QUOTE_TOKEN`、`QUOTE_KEY`、`STORE_KEY`（兩店 webhook 暗號）、`TEAM_CODE`（店員加入暗號「我是店員XXXX」，老闆私訊機器人「店員暗號」可查）、`QUOTE_OWNER`、`QUOTE_TEAM`、`BOOKING_SHEET_ID`、`PRICE_SHEET_ID`（維修價目表，沒設用程式裡的預設 ID）；`MANUAL_CHAT`（手動聊天名單，程式自己記）；`WEB_HASH_*` / `WEB_RUN_*` / `WEB_CHECK_*` / `WEB_STALE_*` 是程式自己記的狀態。
+`BOT_PASSWORD`、`NANZI_TOKEN`、`DEXIAN_TOKEN`、`QUOTE_TOKEN`、`QUOTE_KEY`、`STORE_KEY`（兩店 webhook 暗號）、`TEAM_CODE`（店員加入暗號「我是店員XXXX」，老闆私訊機器人「店員暗號」可查）、`QUOTE_OWNER`、`QUOTE_TEAM`、`BOOKING_SHEET_ID`、`PRICE_SHEET_ID`（維修價目表，沒設用程式裡的預設 ID）、`HR_EMAIL`（員工反映副本信箱，例如 hr@gmfix.com.tw，沒設就不寄）；`STAFFMAIL_*`（已通知過的員工信件，程式自己記）；`MANUAL_CHAT`（手動聊天名單，程式自己記）；`WEB_HASH_*` / `WEB_RUN_*` / `WEB_CHECK_*` / `WEB_STALE_*` 是程式自己記的狀態。
 
 ## 額度原則
 自動回覆一律用 Reply（不扣 LINE 訊息額度）；只有員工主動操作才用 Push。
 
 ## 一次性設定函式（在 GAS 編輯器手動執行）
-`testSetup`、`setupRichMenu`、`setupBookingSheet`、`setupQuoteHelper`、`setupWebPrices`、`setupBackup`。
+`testSetup`、`setupRichMenu`、`setupBookingSheet`、`setupQuoteHelper`、`setupWebPrices`、`setupBackup`、`setupStaffDigest`（員工系統每日彙整）。
 
 
 ## 自動回覆（Google 試算表）
