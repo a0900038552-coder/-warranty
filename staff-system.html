@@ -208,7 +208,7 @@
       <button id="tab-checkin" onclick="switchTab('checkin')">🕐 打卡</button>
       <button id="tab-requests" onclick="switchTab('requests')">📋 申請專區</button>
       <button id="tab-mail" onclick="switchTab('mail')">✉️ 內部信件</button>
-      <button id="tab-inv" onclick="switchTab('inv')">📦 庫存管理</button>
+      <button id="tab-inv" onclick="switchTab('inv')" style="display:none;">📦 庫存管理</button><!-- 2026-12 停用：庫存改用正航，資料保留 -->
       <button id="tab-staff" onclick="switchTab('staff')" style="display:none;">👤 員工管理</button>
       <button id="tab-payroll" onclick="switchTab('payroll')" style="display:none;">💰 薪資管理</button>
     </aside>
@@ -234,6 +234,7 @@
             <option value="德賢店">僅德賢店</option>
           </select>
         </div>
+        <label style="display:flex;align-items:center;gap:6px;font-size:14px;margin-bottom:10px;"><input type="checkbox" id="ann-important" style="width:auto;"> 📌 重要公告（置頂，員工登入時會先跳出來）</label>
         <button class="btn-primary btn-block" onclick="publishAnnouncement()">發布公告</button>
       </div>
 
@@ -252,9 +253,12 @@
         <div id="google-connect-status" class="item-meta" style="margin-top:6px;"></div>
       </div>
       <div class="card">
-        <h3>提出請假申請</h3>
+        <h3 id="leave-form-title">提出請假申請</h3>
+        <div class="field leave-for-wrap" style="display:none;"><label>幫誰排假（主管幫員工排，直接生效、不用審核）</label>
+          <select id="leave-for" class="leave-for-select" onchange="document.getElementById('leave-form-title').textContent = this.value ? '幫員工排假' : '提出請假申請'"></select>
+        </div>
         <div class="field"><label>假別</label>
-          <select id="leave-type"><option>事假</option><option>病假</option><option>特休</option><option>排休調整</option><option>其他</option></select>
+          <select id="leave-type" class="leave-type-select"></select>
         </div>
         <div class="rowline">
           <div class="field"><label>起始日期</label><input type="date" id="leave-start" onchange="document.getElementById('leave-end').min=this.value"></div>
@@ -302,7 +306,7 @@
         <div id="my-todo-list"></div>
       </div>
       <div class="card" id="my-ann-todo-card" style="display:none;">
-        <h3>未讀／未簽名的公告</h3>
+        <h3>還沒讀的公告</h3>
         <div id="my-ann-todo-list"></div>
       </div>
       <div class="card" id="my-mail-todo-card" style="display:none;">
@@ -317,7 +321,7 @@
         <div id="team-todo-list"><div class="empty">載入中…</div></div>
       </div>
       <div class="card" id="team-ann-todo-card" style="display:none;">
-        <h3>員工公告未讀／未簽名總覽</h3>
+        <h3>誰還沒讀公告</h3>
         <div id="team-ann-todo-list"><div class="empty">載入中…</div></div>
       </div>
     </section>
@@ -665,8 +669,11 @@
     <button class="modal-close" onclick="closeModal('modal-quick-leave')">&times;</button>
     <h3>申請休假 · <span id="quick-leave-date-label"></span></h3>
     <input type="hidden" id="quick-leave-date">
+    <div class="field leave-for-wrap" style="display:none;"><label>幫誰排假（主管幫員工排，直接生效）</label>
+      <select id="quick-leave-for" class="leave-for-select"></select>
+    </div>
     <div class="field"><label>假別</label>
-      <select id="quick-leave-type"><option>特休</option><option>事假</option><option>病假</option><option>排休調整</option><option>其他</option></select>
+      <select id="quick-leave-type" class="leave-type-select"></select>
     </div>
     <div class="field"><label>備註（選填）</label><textarea id="quick-leave-reason" rows="2"></textarea></div>
     <button class="btn-primary btn-block" onclick="submitQuickLeave()">送出申請</button>
@@ -689,7 +696,7 @@
     <h3>編輯假單內容</h3>
     <input type="hidden" id="edit-leave-id">
     <div class="field"><label>假別</label>
-      <select id="edit-leave-type"><option>事假</option><option>病假</option><option>特休</option><option>排休調整</option><option>其他</option></select>
+      <select id="edit-leave-type" class="leave-type-select"></select>
     </div>
     <div class="rowline">
       <div class="field"><label>起始日期</label><input type="date" id="edit-leave-start" onchange="document.getElementById('edit-leave-end').min=this.value"></div>
@@ -1121,12 +1128,11 @@ function enterApp(){
   renderStoreSelectors();
 
   buildCatTabs();
+  populateLeaveTypeSelects();
   loadAnnouncements();
   loadTyphoonDays();
   loadLeaveRequests();
-  loadInventory();
-  initTransferStoreOptions();
-  loadMyTransferRequests();
+  // 庫存管理已停用（改用正航），不再載入，省讀取額度
   loadStoreLocations();
   loadMyAttendance();
   checkWifiGate();
@@ -1138,7 +1144,7 @@ function enterApp(){
     const now = new Date();
     exportMonthEl.value = `${now.getFullYear()}-${String(now.getMonth()+1).padStart(2,'0')}`;
   }
-  if(isManager(CURRENT_USER.role)){ loadStaffList(); loadResignationRequests(); loadDepartureRecords(); loadPendingAccounts(); loadPayrollEmployeeOptions(); loadTeamAttendance(); loadPendingTransfers(); loadSettledTransfers(); loadPendingStaffRequests(); }
+  if(isManager(CURRENT_USER.role)){ loadStaffList(); loadResignationRequests(); loadDepartureRecords(); loadPendingAccounts(); loadPayrollEmployeeOptions(); loadTeamAttendance(); loadPendingStaffRequests(); }
 }
 
 function renderStoreSelectors(){
@@ -1164,7 +1170,7 @@ function renderStoreSelectors(){
   }
   const invCard = document.getElementById('inv-list').parentElement;
   if(!document.getElementById('inv-store-sel')){
-    const sel = makeSelect(()=>{ document.getElementById('inv-store-label').textContent = viewStore; loadInventory(); });
+    const sel = makeSelect(()=>{ document.getElementById('inv-store-label').textContent = viewStore; });
     sel.id = 'inv-store-sel';
     invCard.insertBefore(sel, document.getElementById('cat-tabs'));
   }
@@ -1269,14 +1275,15 @@ async function publishAnnouncement(){
   db.collection('announcements').add({
     title, content, target,
     pdfData, pdfName, linkUrls, linkUrl: linkUrls[0] || null, // linkUrl 保留給舊版相容
-    by: CURRENT_USER.name,
-    reads: {}, confirms: {},
+    by: CURRENT_USER.name, important: document.getElementById('ann-important').checked,
+    reads: {},
     createdAt: firebase.firestore.FieldValue.serverTimestamp()
   }).then(()=>{
     document.getElementById('ann-title').value = '';
     document.getElementById('ann-content').value = '';
     document.getElementById('ann-pdf').value = '';
     document.getElementById('ann-link').value = '';
+    document.getElementById('ann-important').checked = false;
     showToast("公告已發布");
   }).catch(e=>showToast("發布失敗："+e.message));
 }
@@ -1292,35 +1299,44 @@ function loadAnnouncements(){
           annCache.push({ id: doc.id, ...d });
         }
       });
+      annCache.sort((a,b)=> (b.important?1:0) - (a.important?1:0)); // 重要公告置頂，其餘照時間
       renderAnnouncements();
+      // 重要公告還沒讀 → 登入時先跳出來（每次開頁最多跳一次）
+      if(!window.__importantAnnShown){
+        const imp = annCache.find(a => a.important && !isAnnRead(a));
+        if(imp){ window.__importantAnnShown = true; switchTab('ann'); openAnnouncement(imp.id); }
+      }
     }, err=>{
       document.getElementById('ann-list').innerHTML = '<div class="empty">讀取失敗，請檢查 Firebase 設定</div>';
     });
 }
 
+// 公告只需要「讀過」，不用簽名（2026-12 改版）
+function isAnnRead(d, uid){ uid = uid || CURRENT_USER.uid; return !!(d.reads && d.reads[uid]); }
+
 function renderAnnouncements(){
   const list = document.getElementById('ann-list');
   if(annCache.length === 0){ list.innerHTML = '<div class="empty">目前沒有公告</div>'; return; }
   list.innerHTML = '';
-  let hasUnconfirmed = false;
+  let hasUnread = false;
   annCache.forEach(d=>{
-    const isRead = !!(d.reads && d.reads[CURRENT_USER.uid]);
-    const isConfirmed = !!(d.confirms && d.confirms[CURRENT_USER.uid]);
-    if(!isConfirmed) hasUnconfirmed = true;
+    const isRead = isAnnRead(d);
+    if(!isRead) hasUnread = true;
     const date = d.createdAt ? d.createdAt.toDate().toLocaleDateString('zh-TW') : '';
     const div = document.createElement('div');
     div.className = 'item';
+    if(d.important) div.style.borderLeft = '4px solid var(--bad)';
     div.onclick = ()=> openAnnouncement(d.id);
     div.innerHTML = `
       <div class="item-head">
-        <strong>${escapeHtml(d.title)}</strong>
-        <span class="badge ${isConfirmed ? 'read' : isRead ? 'pending' : 'unread'}">${isConfirmed ? '已確認' : isRead ? '已讀未確認' : '未讀'}</span>
+        <strong>${d.important ? '📌 ' : ''}${escapeHtml(d.title)}</strong>
+        <span class="badge ${isRead ? 'read' : 'unread'}">${isRead ? '已讀' : '未讀'}</span>
       </div>
-      <div class="item-meta">${date} · ${d.by} · ${d.target}${d.pdfData ? ' · 📎附件' : ''}${(d.linkUrls&&d.linkUrls.length) || d.linkUrl ? ' · 🔗連結'+((d.linkUrls&&d.linkUrls.length>1)?`×${d.linkUrls.length}`:'') : ''}</div>
+      <div class="item-meta">${date} · ${escapeHtml(d.by||'')} · ${escapeHtml(d.target||'')}${d.pdfData ? ' · 📎附件' : ''}${(d.linkUrls&&d.linkUrls.length) || d.linkUrl ? ' · 🔗連結'+((d.linkUrls&&d.linkUrls.length>1)?`×${d.linkUrls.length}`:'') : ''}</div>
     `;
     list.appendChild(div);
   });
-  document.getElementById('tab-ann').classList.toggle('tab-dot', hasUnconfirmed);
+  document.getElementById('tab-ann').classList.toggle('tab-dot', hasUnread);
   renderAnnouncementTodo();
   loadTeamAnnouncementTodoOverview();
 }
@@ -1329,17 +1345,14 @@ function renderAnnouncementTodo(){
   const card = document.getElementById('my-ann-todo-card');
   const list = document.getElementById('my-ann-todo-list');
   if(!card || !list) return;
-  const unconfirmed = annCache.filter(d => !(d.confirms && d.confirms[CURRENT_USER.uid]));
+  const unconfirmed = annCache.filter(d => !isAnnRead(d));
   myUnconfirmedAnnCount = unconfirmed.length;
   refreshTodoTabBadge();
   if(unconfirmed.length === 0){ card.style.display = 'none'; updateMyTodoEmptyState(); return; }
   card.style.display = 'block';
-  list.innerHTML = unconfirmed.map(d=>{
-    const isRead = !!(d.reads && d.reads[CURRENT_USER.uid]);
-    return `<div class="item" onclick="switchTab('ann');openAnnouncement('${d.id}')" style="cursor:pointer;">
-      <div class="item-head"><strong>${escapeHtml(d.title)}</strong><span class="badge ${isRead?'pending':'unread'}">${isRead?'已讀未簽名':'未讀'}</span></div>
-    </div>`;
-  }).join('');
+  list.innerHTML = unconfirmed.map(d=>`<div class="item" onclick="switchTab('ann');openAnnouncement('${d.id}')" style="cursor:pointer;">
+      <div class="item-head"><strong>${d.important?'📌 ':''}${escapeHtml(d.title)}</strong><span class="badge unread">未讀</span></div>
+    </div>`).join('');
   updateMyTodoEmptyState();
 }
 
@@ -1360,10 +1373,10 @@ function loadTeamAnnouncementTodoOverview(){
   const active = employeesCache.filter(e => (e.status||'在職') === '在職');
   const rows = active.map(e=>{
     const relevant = annCache.filter(d => d.target === '全部' || d.target === e.store);
-    const unconfirmed = relevant.filter(d => !(d.confirms && d.confirms[e.id]));
+    const unconfirmed = relevant.filter(d => !isAnnRead(d, e.id));
     return { name: e.name, store: e.store, count: unconfirmed.length, titles: unconfirmed.map(d=>d.title) };
   }).filter(r => r.count > 0);
-  if(rows.length === 0){ list.innerHTML = '<div class="empty">目前所有人都已讀並簽名確認公告</div>'; return; }
+  if(rows.length === 0){ list.innerHTML = '<div class="empty">目前所有人都讀過公告了</div>'; return; }
   list.innerHTML = rows.map(r=>`
     <div class="item">
       <div class="item-head"><strong>${escapeHtml(r.name)} · ${r.store}</strong><span class="mono late-tag">${r.count} 則</span></div>
@@ -1408,42 +1421,14 @@ function openAnnouncement(id){
 
   const readersEl = document.getElementById('ann-detail-readers');
   const readNames = d.reads ? Object.values(d.reads).map(r=>r.name) : [];
-  const confirmEntries = d.confirms ? Object.values(d.confirms) : [];
-  let readersHtml = `
-    已讀（${readNames.length}）：${readNames.join('、') || '無'}<br>
-    已確認簽名（${confirmEntries.length}）：
-    <div style="display:flex;flex-wrap:wrap;gap:8px;margin-top:6px;">
-      ${confirmEntries.map(c=>`
-        <div style="text-align:center;">
-          ${c.signature
-            ? `<img src="${c.signature}" style="width:70px;height:40px;object-fit:contain;border:1px solid var(--line);border-radius:4px;background:#fff;">`
-            : `<div style="width:70px;height:40px;border:1px dashed var(--bad);border-radius:4px;display:flex;align-items:center;justify-content:center;font-size:10px;color:var(--bad);">缺簽名</div>`}
-          <div style="font-size:11px;">${escapeHtml(c.name)}</div>
-        </div>
-      `).join('') || '無'}
-    </div>
-  `;
+  let readersHtml = `已讀（${readNames.length}）：${readNames.map(escapeHtml).join('、') || '無'}`;
   if(isManager(CURRENT_USER.role)){
     const scopeEmployees = employeesCache.filter(e => (d.target==='全部' || e.store===d.target) && (e.status||'在職')==='在職');
-    const unconfirmed = scopeEmployees.filter(e => !(d.confirms && d.confirms[e.id])).map(e=>e.name);
-    readersHtml += unconfirmed.length ? `<div style="margin-top:8px;color:var(--bad);">尚未確認：${unconfirmed.join('、')}</div>` : '';
+    const unread = scopeEmployees.filter(e => !isAnnRead(d, e.id)).map(e=>e.name);
+    readersHtml += unread.length ? `<div style="margin-top:8px;color:var(--bad);">還沒讀：${unread.map(escapeHtml).join('、')}</div>` : '<div style="margin-top:8px;color:var(--good);">大家都讀過了</div>';
   }
   readersEl.innerHTML = readersHtml;
-
-  const confirmEntry = d.confirms && d.confirms[CURRENT_USER.uid];
-  const confirmBtn = document.getElementById('ann-confirm-btn');
-  if(!confirmEntry){
-    confirmBtn.style.display = 'block';
-    confirmBtn.textContent = '簽名確認已閱讀';
-    confirmBtn.onclick = ()=> openSignaturePad('公告確認簽名', confirmAnnouncement);
-  } else if(!confirmEntry.signature){
-    confirmBtn.style.display = 'block';
-    confirmBtn.textContent = '補簽名';
-    confirmBtn.onclick = ()=> openSignaturePad('補簽名確認', confirmAnnouncement);
-  } else {
-    confirmBtn.style.display = 'none';
-  }
-
+  document.getElementById('ann-confirm-btn').style.display = 'none'; // 不再需要簽名
   document.getElementById('modal-ann').classList.add('active');
 
   // mark as read
@@ -1502,19 +1487,19 @@ async function submitLeave(){
     catch(e){ showToast("照片處理失敗，將略過附件"); }
   }
 
-  const isSelfSchedule = type === '排休調整'; // 排休不用經過審核，送出即生效
-  const status = isSelfSchedule ? 'approved' : 'pending';
-
-  db.collection('leave_requests').add({
-    name: CURRENT_USER.name, uid: CURRENT_USER.uid, store: CURRENT_USER.store,
-    type, start, end, reason, status, seenByRequester: true,
+  const who = leaveTarget('leave-for', type);
+  const rec = {
+    name: who.name, uid: who.uid, store: who.store,
+    type, start, end, reason, status: who.status, seenByRequester: true,
     photoData: photoData || null,
     createdAt: firebase.firestore.FieldValue.serverTimestamp()
-  }).then((docRef)=>{
-    showToast(isSelfSchedule ? "已排休（不需審核）" : "已送出申請");
+  };
+  if(who.byManager) rec.scheduledBy = who.scheduledBy;
+  db.collection('leave_requests').add(rec).then((docRef)=>{
+    showToast(who.byManager ? `已幫 ${who.name} 排好假` : who.status==='approved' ? "已排休（不需審核）" : "已送出申請");
     document.getElementById('leave-reason').value='';
     document.getElementById('leave-photo').value='';
-    if(isSelfSchedule) syncLeaveCalendar(docRef.id, { name: CURRENT_USER.name, type, start, end });
+    if(who.status==='approved') syncLeaveCalendar(docRef.id, { name: who.name, type, start, end });
   }).catch(e=>showToast("送出失敗："+e.message));
 }
 
@@ -1598,7 +1583,20 @@ function changeCalMonth(delta){
   renderLeaveCalendar(calApprovedLeavesCache);
 }
 
-const LEAVE_TYPE_SHORT = { '排休調整':'休', '病假':'病', '事假':'事', '特休':'特', '其他':'他' };
+// 假別：value 存進資料庫（'排休調整' 是舊名稱，畫面顯示「休假（排休）」）；扣薪比例依勞基法／性平法
+const LEAVE_TYPES = [
+  { v:'排休調整', l:'休假（排休／例假／休息日）', short:'休', deduct:0 },
+  { v:'特休', l:'特休', short:'特', deduct:0 },
+  { v:'補休', l:'補休（加班換的）', short:'補', deduct:0 },
+  { v:'事假', l:'事假（不給薪）', short:'事', deduct:1 },
+  { v:'病假', l:'病假（半薪）', short:'病', deduct:0.5 },
+  { v:'生理假', l:'生理假（半薪）', short:'生', deduct:0.5 },
+  { v:'公假', l:'公假', short:'公', deduct:0 },
+  { v:'婚假', l:'婚假', short:'婚', deduct:0 },
+  { v:'喪假', l:'喪假', short:'喪', deduct:0 },
+  { v:'其他', l:'其他', short:'他', deduct:0 }
+];
+const LEAVE_TYPE_SHORT = Object.fromEntries(LEAVE_TYPES.map(t=>[t.v, t.short]));
 
 function exportLeaveRangeCSV(){
   const startMonth = document.getElementById('leave-export-start').value;
@@ -1694,7 +1692,7 @@ function deleteLeaveRequest(id){
 function openQuickLeaveModal(dateStr){
   document.getElementById('quick-leave-date').value = dateStr;
   document.getElementById('quick-leave-date-label').textContent = dateStr;
-  document.getElementById('quick-leave-type').value = '特休';
+  document.getElementById('quick-leave-type').value = isManager(CURRENT_USER.role) ? '排休調整' : '特休';
   document.getElementById('quick-leave-reason').value = '';
   document.getElementById('modal-quick-leave').classList.add('active');
 }
@@ -1702,17 +1700,18 @@ function submitQuickLeave(){
   const date = document.getElementById('quick-leave-date').value;
   const type = document.getElementById('quick-leave-type').value;
   const reason = document.getElementById('quick-leave-reason').value.trim();
-  const isSelfSchedule = type === '排休調整';
-  const status = isSelfSchedule ? 'approved' : 'pending';
-  db.collection('leave_requests').add({
-    name: CURRENT_USER.name, uid: CURRENT_USER.uid, store: CURRENT_USER.store,
-    type, start: date, end: date, reason, status, seenByRequester: true,
+  const who = leaveTarget('quick-leave-for', type);
+  const rec = {
+    name: who.name, uid: who.uid, store: who.store,
+    type, start: date, end: date, reason, status: who.status, seenByRequester: true,
     photoData: null,
     createdAt: firebase.firestore.FieldValue.serverTimestamp()
-  }).then((docRef)=>{
+  };
+  if(who.byManager) rec.scheduledBy = who.scheduledBy;
+  db.collection('leave_requests').add(rec).then((docRef)=>{
     closeModal('modal-quick-leave');
-    showToast(isSelfSchedule ? "已排休（不需審核）" : "已送出申請");
-    if(isSelfSchedule) syncLeaveCalendar(docRef.id, { name: CURRENT_USER.name, type, start: date, end: date });
+    showToast(who.byManager ? `已幫 ${who.name} 排好假` : who.status==='approved' ? "已排休（不需審核）" : "已送出申請");
+    if(who.status==='approved') syncLeaveCalendar(docRef.id, { name: who.name, type, start: date, end: date });
   }).catch(e=>showToast("送出失敗："+e.message));
 }
 function openEditLeave(id){
@@ -2056,6 +2055,7 @@ function loadPayrollEmployeeOptions(){
     sel.innerHTML = employeesCache.map(e=>`<option value="${e.id}">${escapeHtml(e.name)}（${e.store}）</option>`).join('');
     populateEmpCalSelect();
     populateMailRecipientOptions();
+    populateLeaveForSelects();
     loadTeamTodoOverview();
     loadTeamAnnouncementTodoOverview();
   });
@@ -2113,7 +2113,35 @@ function deleteTyphoonDay(id){
 let prBaseSalary = 0, prTyphoonDeduction = 0, prLeaveDeduction = 0, prLaborIns = 0, prHealthIns = 0;
 let prMonthlyAttendance = [];
 let prCurrentEmployee = null, prCurrentMonth = '';
-const LEAVE_DEDUCT_RATIO = { '事假':1, '病假':0.5, '特休':0, '排休調整':0, '其他':0 };
+const LEAVE_DEDUCT_RATIO = Object.fromEntries(LEAVE_TYPES.map(t=>[t.v, t.deduct]));
+function populateLeaveTypeSelects(){
+  document.querySelectorAll('.leave-type-select').forEach(sel=>{
+    const cur = sel.value;
+    sel.innerHTML = LEAVE_TYPES.map(t=>`<option value="${t.v}">${t.l}</option>`).join('');
+    if(cur) sel.value = cur;
+  });
+}
+// 主管可以直接幫員工排假：下拉選單列出管轄範圍內在職員工
+function populateLeaveForSelects(){
+  if(!isManager(CURRENT_USER.role)) return;
+  document.querySelectorAll('.leave-for-wrap').forEach(el=> el.style.display = 'block');
+  const active = employeesCache.filter(e => (e.status||'在職') === '在職');
+  document.querySelectorAll('.leave-for-select').forEach(sel=>{
+    const cur = sel.value;
+    sel.innerHTML = '<option value="">自己請假</option>' + active.map(e=>`<option value="${e.id}">${escapeHtml(e.name)}（${escapeHtml(e.store||'')}）</option>`).join('');
+    sel.value = active.some(e=>e.id===cur) ? cur : '';
+  });
+}
+// 回傳這張假單是幫誰請的、要不要審核
+function leaveTarget(forSelId, type){
+  const forUid = document.getElementById(forSelId)?.value || '';
+  if(forUid && isManager(CURRENT_USER.role)){
+    const e = employeesCache.find(x=>x.id===forUid);
+    if(e) return { name: e.name, uid: e.id, store: e.store, status: 'approved', byManager: true, scheduledBy: CURRENT_USER.name };
+  }
+  const isSelfSchedule = type === '排休調整'; // 排休不用經過審核，送出即生效
+  return { name: CURRENT_USER.name, uid: CURRENT_USER.uid, store: CURRENT_USER.store, status: isSelfSchedule ? 'approved' : 'pending', byManager: false };
+}
 
 function dateDiffInclusive(a,b){ return Math.round((new Date(b)-new Date(a))/86400000) + 1; }
 
@@ -3009,8 +3037,9 @@ async function sendInternalMail(){
     data.receiverStore = CURRENT_USER.store; // 給該店與所有區經理看
   }
 
-  db.collection('internal_mails').add(data).then(()=>{
+  db.collection('internal_mails').add(data).then((docRef)=>{
     showToast("信件已送出");
+    if(!mgr) notifyMailToBoss(docRef.id);
     document.getElementById('mail-title').value = '';
     document.getElementById('mail-content').value = '';
     document.getElementById('mail-link').value = '';
@@ -3026,12 +3055,26 @@ let myUnconfirmedAnnCount = 0;
 function refreshTodoTabBadge(){
   updateTabBadge('tab-todo', myMissingDaysCount + myUnconfirmedAnnCount + myUnreadMailCount);
 }
+// 只讀「跟我有關」的信：員工只查自己寄的＋寄給自己的（資料庫規則也這樣擋），主管才讀全部
 function loadInternalMails(){
-  db.collection('internal_mails').orderBy('createdAt','desc').limit(200).onSnapshot(snap=>{
+  const mgr = isManager(CURRENT_USER.role);
+  const col = db.collection('internal_mails');
+  const docsBySource = {};
+  const onErr = ()=>{ document.getElementById('internal-mail-list').innerHTML = '<div class="empty">讀取失敗，請重新整理</div>'; };
+  const listen = (key, q)=> q.onSnapshot(snap=>{ docsBySource[key] = snap.docs; renderInternalMails(); }, onErr);
+  if(mgr){
+    listen('all', col.orderBy('createdAt','desc').limit(200));
+  } else {
+    listen('sent', col.where('senderUid','==',CURRENT_USER.uid).limit(100));
+    listen('recv', col.where('receiverUid','==',CURRENT_USER.uid).limit(100));
+  }
+  function renderInternalMails(){
+    const seen = new Set();
+    const allDocs = Object.values(docsBySource).flat().filter(doc=> !seen.has(doc.id) && seen.add(doc.id));
+    allDocs.sort((a,b)=> (b.data().createdAt?.toMillis?.()||Date.now()) - (a.data().createdAt?.toMillis?.()||Date.now()));
     const list = document.getElementById('internal-mail-list');
-    const mgr = isManager(CURRENT_USER.role);
     const mails = [];
-    snap.forEach(doc=>{
+    allDocs.forEach(doc=>{
       const d = doc.data();
       mailCache[doc.id] = d;
       const isMine = d.senderUid === CURRENT_USER.uid || d.receiverUid === CURRENT_USER.uid;
@@ -3051,11 +3094,11 @@ function loadInternalMails(){
       const toLabel = m.direction === 'to_employee' ? (m.receiverName||'') : '管理層';
       return `
       <div class="item ${unread?'unseen':''}" onclick="openMailDetail('${m.id}')" style="cursor:pointer;">
-        <div class="item-head"><strong>[${m.category}] ${escapeHtml(m.title)}</strong><span class="badge ${unread?'unread':'read'}">${unread?'未讀':'已讀'}</span></div>
-        <div class="item-meta">${m.senderName} → ${toLabel}</div>
+        <div class="item-head"><strong>[${escapeHtml(m.category)}] ${escapeHtml(m.title)}</strong><span class="badge ${unread?'unread':'read'}">${unread?'未讀':'已讀'}</span></div>
+        <div class="item-meta">${escapeHtml(m.senderName)} → ${escapeHtml(toLabel)}</div>
       </div>`;
     }).join('');
-  }, ()=>{ document.getElementById('internal-mail-list').innerHTML = '<div class="empty">讀取失敗，可能需要建立索引</div>'; });
+  }
 }
 
 function updateTabBadge(tabId, count){
@@ -3079,10 +3122,19 @@ function renderMailTodo(unreadMails){
   updateMyTodoEmptyState();
   list.innerHTML = unreadMails.map(m=>`
     <div class="item" onclick="switchTab('mail');openMailDetail('${m.id}')" style="cursor:pointer;">
-      <div class="item-head"><strong>[${m.category}] ${escapeHtml(m.title)}</strong><span class="badge unread">未讀</span></div>
-      <div class="item-meta">來自：${m.senderName}</div>
+      <div class="item-head"><strong>[${escapeHtml(m.category)}] ${escapeHtml(m.title)}</strong><span class="badge unread">未讀</span></div>
+      <div class="item-meta">來自：${escapeHtml(m.senderName)}</div>
     </div>
   `).join('');
+}
+
+// 員工寄給管理層 → 請 LINE 機器人立刻通知老闆（GAS 會核對登入身分與寄件人）
+const GAS_URL = 'https://script.google.com/macros/s/AKfycbxBK7c2Oledgo-jT-kRnueuU8grZxVinuocyp2iLI8u-c5Q94fZSeiemH0UkeAqdjfTlw/exec';
+async function notifyMailToBoss(id){
+  try{
+    const idToken = await auth.currentUser.getIdToken();
+    await fetch(GAS_URL + '?action=staffMail', { method:'POST', headers:{ 'Content-Type':'text/plain;charset=utf-8' }, body: JSON.stringify({ idToken, id }) });
+  }catch(e){ console.warn('通知老闆失敗（信件已存好）', e); }
 }
 
 let currentMailDetailId = null;

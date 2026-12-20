@@ -61,6 +61,7 @@ function doPost(e) {
       catch (err) { console.error(err); var em = String(err.message || err); return json_({ ok: false, error: em.indexOf('429') >= 0 || /RESOURCE_EXHAUSTED|quota/i.test(em) ? '資料庫今天的免費額度用完了，明天再試，或先用紙本記' : '後端錯誤：' + em.slice(0, 120) }); }
     }
     if (p.action === 'login') return json_(loginAlert_(JSON.parse(e.postData.contents || '{}')));
+    if (p.action === 'staffMail') return json_(staffMailNotify_(JSON.parse(e.postData.contents || '{}')));   // 員工系統：員工反映即時通知老闆
     if (p.action === 'refundNotice') return json_(refundNotice_(JSON.parse(e.postData.contents || '{}')));
     if (p.action === 'usedPhoto') return json_(usedPhoto_(JSON.parse(e.postData.contents || '{}')));
     if (p.action === 'resv') return json_(resvAction_(JSON.parse(e.postData.contents || '{}')));
@@ -3262,4 +3263,125 @@ function restoreBackup_(fileName, onlyCollections) {
     });
   });
   return n;
+}
+
+/* ───────── 員工系統（另一個 Firebase 專案 warranty-system-4d18d）：每日 LINE 彙整＋員工反映即時通知 ─────────
+ * 讀資料用 Apps Script 擁有者（老闆的 Google 帳號）的權限（ScriptApp.getOAuthToken），不用另開機器人帳號、不存密碼。
+ * appsscript.json 的 oauthScopes 要有 https://www.googleapis.com/auth/datastore。
+ * 執行一次 setupStaffDigest 建立觸發器：每天 12:00、22:30（台灣時間）傳給老闆（復原者Ai，QUOTE_OWNER）。
+ * 指令碼屬性 HR_EMAIL（例如 hr@gmfix.com.tw）有設定時，員工反映的信件會另外寄一份副本到這個信箱。 */
+var STAFF_PROJECT_ID = 'warranty-system-4d18d';
+var STAFF_API_KEY = 'AIzaSyDyg9BqlmlgHQRlxtgk0Bm0_kpmfmNRcWs';   // 網頁公開用的 key（staff-system.html 也有），不是機密
+var STAFF_URL = 'https://a0900038552-coder.github.io/-warranty/staff-system.html';
+
+function staffFs_(path, opt) {
+  opt = opt || {};
+  opt.muteHttpExceptions = true;
+  opt.headers = { Authorization: 'Bearer ' + ScriptApp.getOAuthToken() };
+  if (opt.payload) opt.contentType = 'application/json';
+  return UrlFetchApp.fetch('https://firestore.googleapis.com/v1/projects/' + STAFF_PROJECT_ID + '/databases/(default)/documents' + path, opt);
+}
+function staffVal_(v) {
+  if ('timestampValue' in v) return new Date(v.timestampValue);
+  if ('mapValue' in v) return staffFields_(v.mapValue.fields);
+  if ('arrayValue' in v) return (v.arrayValue.values || []).map(staffVal_);
+  if ('nullValue' in v) return null;
+  return fromVal_(v);
+}
+function staffFields_(f) { var o = {}; Object.keys(f || {}).forEach(function (k) { o[k] = staffVal_(f[k]); }); return o; }
+function staffQuery_(col, where, max) {
+  var q = { from: [{ collectionId: col }], limit: max || 300 };
+  if (where) q.where = where;
+  var res = staffFs_(':runQuery', { method: 'post', payload: JSON.stringify({ structuredQuery: q }) });
+  if (res.getResponseCode() !== 200) throw new Error('讀員工系統失敗：' + res.getContentText().slice(0, 300));
+  return JSON.parse(res.getContentText()).filter(function (x) { return x.document; })
+    .map(function (x) { var o = staffFields_(x.document.fields); o._id = x.document.name.split('/').pop(); return o; });
+}
+function staffEq_(field, val) { return { fieldFilter: { field: { fieldPath: field }, op: 'EQUAL', value: { stringValue: val } } }; }
+
+function setupStaffDigest() {
+  ScriptApp.getProjectTriggers().forEach(function (t) { if (t.getHandlerFunction() === 'staffDigest') ScriptApp.deleteTrigger(t); });
+  ScriptApp.newTrigger('staffDigest').timeBased().everyDays(1).atHour(12).nearMinute(0).inTimezone('Asia/Taipei').create();
+  ScriptApp.newTrigger('staffDigest').timeBased().everyDays(1).atHour(22).nearMinute(30).inTimezone('Asia/Taipei').create();
+  return { ok: true, at: '每天 12:00、22:30 左右（Google 觸發器會有幾分鐘誤差）', preview: staffDigestText_(true) };
+}
+function staffDigest() {
+  var text = staffDigestText_(false);
+  if (text) notifyOwner_(text);
+}
+// 測試用：不傳 LINE，只回傳內容
+function staffDigestPreview() { return staffDigestText_(true); }
+
+function staffDigestText_(preview) {
+  var tz = 'Asia/Taipei', now = new Date();
+  var today = Utilities.formatDate(now, tz, 'yyyy-MM-dd');
+  var dow = Number(Utilities.formatDate(now, tz, 'u')) % 7;   // 0 = 週日
+  var hour = Number(Utilities.formatDate(now, tz, 'H'));
+  var evening = hour >= 17;
+  var dayStart = new Date(today + 'T00:00:00+08:00');
+
+  var emps = staffQuery_('employees', null, 300).filter(function (e) {
+    return ['待審核', '離職', '拒絕'].indexOf(e.status || '在職') < 0;
+  });
+  var att = staffQuery_('attendance', { fieldFilter: { field: { fieldPath: 'createdAt' }, op: 'GREATER_THAN_OR_EQUAL', value: { timestampValue: dayStart.toISOString() } } }, 500);
+  var leaves = staffQuery_('leave_requests', { fieldFilter: { field: { fieldPath: 'end' }, op: 'GREATER_THAN_OR_EQUAL', value: { stringValue: today } } }, 300);
+  var closed = staffQuery_('typhoon_days', staffEq_('date', today), 20).map(function (t) { return t.store; });
+  var pendingReq = staffQuery_('staff_requests', staffEq_('status', 'pending'), 100);
+  var mails = staffQuery_('internal_mails', staffEq_('status', 'unread'), 100).filter(function (m) { return m.direction === 'to_management'; });
+
+  var onLeave = {};
+  leaves.forEach(function (l) { if (l.status === 'approved' && l.start <= today && today <= l.end) onLeave[l.uid] = l.type === '排休調整' ? '休假' : l.type; });
+  var pendingLeaves = leaves.filter(function (l) { return l.status === 'pending'; });
+
+  var noIn = [], noOut = [], abnormal = [];
+  emps.forEach(function (e) {
+    if ((e.employType || 'fulltime') === 'parttime') return;            // PT 之後看排班表
+    if ((e.weeklyOff || []).indexOf(dow) >= 0 || onLeave[e._id] || closed.indexOf(e.store) >= 0) return;
+    var mine = att.filter(function (a) { return a.uid === e._id; });
+    var hasIn = mine.some(function (a) { return a.type === 'in'; }), hasOut = mine.some(function (a) { return a.type === 'out'; });
+    if (!hasIn) noIn.push(e.name + '（' + e.store + '）');
+    else if (evening && !hasOut) noOut.push(e.name + '（' + e.store + '）');
+  });
+  att.forEach(function (a) { if (a.abnormal) abnormal.push(a.name + ' ' + (a.type === 'in' ? '上班' : '下班') + '：' + String(a.abnormalReason || '').slice(0, 40)); });
+
+  var lines = ['📋 員工系統 ' + Utilities.formatDate(now, tz, 'M/d') + (evening ? ' 晚間' : ' 中午') + '彙整'];
+  lines.push(noIn.length ? '\n⏰ 還沒打上班卡（' + noIn.length + '）\n' + noIn.join('、') : '\n✅ 今天該上班的人都打上班卡了');
+  if (evening && noOut.length) lines.push('\n🌙 還沒打下班卡（' + noOut.length + '）\n' + noOut.join('、'));
+  if (abnormal.length) lines.push('\n⚠ 異常打卡（不在店內 WiFi／店附近）\n' + abnormal.join('\n'));
+  if (pendingLeaves.length) lines.push('\n🗓 待審假單 ' + pendingLeaves.length + ' 張：' + pendingLeaves.slice(0, 8).map(function (l) { return l.name + ' ' + l.type + ' ' + l.start.slice(5); }).join('、'));
+  if (pendingReq.length) lines.push('\n📋 待審申請（補打卡等）' + pendingReq.length + ' 件');
+  if (mails.length) lines.push('\n✉️ 員工反映未讀 ' + mails.length + ' 封：' + mails.slice(0, 5).map(function (m) { return m.senderName + '「' + String(m.title || '').slice(0, 15) + '」'; }).join('、'));
+  lines.push('\n打開員工系統：' + STAFF_URL);
+  return lines.join('\n');
+}
+
+// 員工寄「向上反映」→ 網頁呼叫這裡 → 立刻 LINE 通知老闆（＋寄副本到 HR_EMAIL）
+// 安全：用員工系統的登入憑證確認是誰、信件真的是他寄的、每封只通知一次、每人每天最多 10 次
+function staffMailNotify_(req) {
+  var who = UrlFetchApp.fetch('https://identitytoolkit.googleapis.com/v1/accounts:lookup?key=' + STAFF_API_KEY, {
+    method: 'post', contentType: 'application/json', muteHttpExceptions: true, payload: JSON.stringify({ idToken: req.idToken || '' }) });
+  if (who.getResponseCode() !== 200) return { ok: false, error: '登入已失效' };
+  var uid = String((JSON.parse(who.getContentText()).users || [{}])[0].localId || '');
+  var id = String(req.id || '').replace(/[^\w\-]/g, '');
+  if (!uid || !id) return { ok: false };
+  var cache = CacheService.getScriptCache(), props = PropertiesService.getScriptProperties();
+  var rateKey = 'staffmail_n_' + uid, n = Number(cache.get(rateKey) || 0);
+  if (n >= 10) return { ok: false, error: '今天通知次數已滿' };
+  if (props.getProperty('STAFFMAIL_' + id)) return { ok: true, dup: true };
+  var res = staffFs_('/internal_mails/' + id);
+  if (res.getResponseCode() !== 200) return { ok: false };
+  var m = staffFields_(JSON.parse(res.getContentText()).fields);
+  if (m.senderUid !== uid || m.direction !== 'to_management') return { ok: false };
+  props.setProperty('STAFFMAIL_' + id, '1');
+  cache.put(rateKey, String(n + 1), 21600);
+  var title = String(m.title || '').slice(0, 40), body = String(m.content || '');
+  notifyOwner_('✉️ 員工反映（內部信件）\n\n' + m.senderName + '（' + m.senderStore + '）\n[' + m.category + '] ' + title + '\n\n' + body.slice(0, 120) + (body.length > 120 ? '…' : '') + '\n\n完整內容：' + STAFF_URL);
+  var hr = props.getProperty('HR_EMAIL');
+  if (hr) {
+    try {
+      MailApp.sendEmail({ to: hr, subject: '[員工反映] ' + m.senderName + '：' + title,
+        body: '寄件人：' + m.senderName + '（' + m.senderStore + '）\n分類：' + m.category + '\n時間：' + Utilities.formatDate(new Date(), 'Asia/Taipei', 'yyyy/M/d HH:mm') + '\n\n' + body + '\n\n（員工系統自動寄出的副本，原件保存在 ' + STAFF_URL + '）' });
+    } catch (e) { console.error('HR 副本寄送失敗', e); }
+  }
+  return { ok: true };
 }

@@ -57,22 +57,23 @@ service cloud.firestore {
       allow delete: if isManager();
     }
 
-    // ── 公告：主管發；員工只能記錄「自己」已讀／簽名 ──
+    // ── 公告：主管發；員工只能記錄「自己」已讀（2026-12 起不用簽名）──
     match /announcements/{id} {
       allow read: if isActive();
       allow create, delete: if isManager();
       allow update: if isManager()
-        || (isActive() && onlyChanged(['reads', 'confirms'])
-            && newData().get('reads', {}).diff(resource.data.get('reads', {})).affectedKeys().hasOnly([request.auth.uid])
-            && newData().get('confirms', {}).diff(resource.data.get('confirms', {})).affectedKeys().hasOnly([request.auth.uid]));
+        || (isActive() && onlyChanged(['reads'])
+            && newData().get('reads', {}).diff(resource.data.get('reads', {})).affectedKeys().hasOnly([request.auth.uid]));
     }
 
-    // ── 內部信件：寄件人要是自己；員工只能寄給管理層；已讀狀態大家可改 ──
+    // ── 內部信件（輔導、向上反映）：只有寄件人、收件人、主管看得到；員工只能寄給管理層 ──
     match /internal_mails/{id} {
-      allow read: if isActive();
+      allow read: if isManager()
+        || (isActive() && (resource.data.senderUid == request.auth.uid || resource.data.get('receiverUid', '') == request.auth.uid));
       allow create: if isActive() && newData().senderUid == request.auth.uid
-        && (isManager() || newData().direction == 'to_management');
-      allow update: if isManager() || (isActive() && onlyChanged(['status', 'readAt']));
+        && (isManager() || (newData().direction == 'to_management' && !('receiverUid' in newData().keys())));
+      allow update: if isManager()
+        || (isActive() && resource.data.get('receiverUid', '') == request.auth.uid && onlyChanged(['status', 'readAt']));
       allow delete: if isManager();
     }
 
@@ -87,19 +88,10 @@ service cloud.firestore {
       allow create: if isManager() || (isActive() && mine() && newData().status == 'pending');
     }
 
-    // ── 庫存、調貨：在職員工都能用；調貨核銷只有主管 ──
-    match /inventory_items/{id} {
-      allow read, create, update: if isActive();
-      allow delete: if isManager();
-    }
-    match /inventory_transactions/{id} {
-      allow read, create: if isActive();
-      allow update, delete: if isManager();
-    }
-    match /material_transfers/{id} {
-      allow read, create: if isActive();
-      allow update, delete: if isManager();
-    }
+    // ── 庫存、調貨：2026-12 停用（改用正航），舊資料只給主管看，不能再寫 ──
+    match /inventory_items/{id} { allow read: if isManager(); }
+    match /inventory_transactions/{id} { allow read: if isManager(); }
+    match /material_transfers/{id} { allow read: if isManager(); }
 
     // ── 分店設定（WiFi、座標）、公休／颱風假：大家讀，主管改 ──
     match /store_settings/{id} {
