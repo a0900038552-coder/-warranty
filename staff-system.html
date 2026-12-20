@@ -331,7 +331,8 @@
           <select id="loc-store"><option value="楠梓店">楠梓店</option><option value="德賢店">德賢店</option></select>
         </div>
         <button class="btn-ghost btn-block" onclick="captureStoreLocation()">📍 擷取目前位置</button>
-        <button class="btn-ghost btn-block" style="margin-top:8px;" onclick="registerStoreWifi()">📶 登記目前 WiFi 為授權連線</button>
+        <button class="btn-ghost btn-block" style="margin-top:8px;" onclick="registerStoreWifi()">📶 加入目前 WiFi 為店內網路（可加多個）</button>
+        <button class="btn-ghost btn-block" style="margin-top:8px;" onclick="clearStoreWifi()">🧹 清除這間店登記的 WiFi</button>
         <div id="store-location-info" style="margin-top:10px;"><div class="empty">尚未設定任何分店座標</div></div>
       </div>
 
@@ -578,6 +579,19 @@
     <h3>⚠ 前一天未打卡</h3>
     <p id="missed-checkin-msg" style="font-size:14px;line-height:1.6;"></p>
     <button class="btn-primary btn-block" onclick="ackMissedCheckin()">確認</button>
+  </div>
+</div>
+
+<!-- MODAL: 異常打卡（不在店內 WiFi、也不在店附近） -->
+<div class="modal-bg" id="modal-abnormal-punch">
+  <div class="modal">
+    <h3>⚠ 沒偵測到你在店裡</h3>
+    <p id="abnormal-punch-msg" style="font-size:14px;line-height:1.6;"></p>
+    <div class="field"><label>原因（必填，例如：外出收件、店內網路壞了）</label><textarea id="abnormal-punch-reason" rows="2" maxlength="200"></textarea></div>
+    <div class="rowline">
+      <button class="btn-ghost" onclick="closeAbnormalPunch(null)">取消</button>
+      <button class="btn-primary" onclick="closeAbnormalPunch(document.getElementById('abnormal-punch-reason').value.trim())">仍要打卡（標示異常）</button>
+    </div>
   </div>
 </div>
 
@@ -980,7 +994,7 @@ function doRegister(){
 
   auth.createUserWithEmailAndPassword(email, pass).then(cred=>{
     return db.collection('employees').doc(cred.user.uid).set({
-      name, store, role, email, status: '待審核', baseSalary: 29500, createdAt: firebase.firestore.FieldValue.serverTimestamp()
+      name, store, role, email, status: '待審核', baseSalary: minWage().monthly, createdAt: firebase.firestore.FieldValue.serverTimestamp()
     });
   }).then(()=>{
     err.style.color = 'var(--good)';
@@ -1064,7 +1078,7 @@ auth.onAuthStateChanged(user=>{
         auth.signOut();
         return;
       }
-      CURRENT_USER = { uid: user.uid, name: d.name, store: d.store, role: d.role, level: d.level || '', hireDate: d.hireDate || null, employType: d.employType || 'fulltime' };
+      CURRENT_USER = { uid: user.uid, name: d.name, store: d.store, role: d.role, level: d.level || '', hireDate: d.hireDate || null, employType: d.employType || 'fulltime', weeklyOff: Array.isArray(d.weeklyOff) ? d.weeklyOff : [] };
       enterApp();
       startSessionWatcher();
     });
@@ -1533,6 +1547,7 @@ function loadLeaveRequests(){
   let q = db.collection('leave_requests').orderBy('createdAt','desc').limit(50);
   if(viewStore !== '全部') q = q.where('store','==',viewStore);
   q.onSnapshot(snap=>{
+      setTimeout(()=>markMissedCheckLoaded('leave'), 0); // 這次讀完後再判斷未打卡
       const list = document.getElementById('leave-list');
       const approvedForCal = [];
       if(snap.empty){ list.innerHTML = '<div class="empty">尚無申請紀錄</div>'; calApprovedLeavesCache = approvedForCal; renderLeaveCalendar(approvedForCal); return; }
@@ -2071,6 +2086,7 @@ function loadTyphoonDays(){
   let q = db.collection('typhoon_days').orderBy('date','desc');
   if(viewStore !== '全部') q = q.where('store','==',viewStore);
   q.onSnapshot(snap=>{
+    setTimeout(()=>markMissedCheckLoaded('typhoon'), 0);
     typhoonCache = [];
     const list = document.getElementById('typhoon-list');
     if(snap.empty){ list.innerHTML = '<div class="empty">尚無公休日</div>'; return; }
@@ -2101,12 +2117,19 @@ const LEAVE_DEDUCT_RATIO = { '事假':1, '病假':0.5, '特休':0, '排休調整
 
 function dateDiffInclusive(a,b){ return Math.round((new Date(b)-new Date(a))/86400000) + 1; }
 
+/* 法定最低工資（依月份）：2027/1/1 起月薪 30,900、時薪 205 */
+function minWage(month){
+  const m = month || ymNow();
+  return m >= '2027-01' ? { monthly:30900, hourly:205 } : { monthly:29500, hourly:196 };
+}
+function ymNow(){ const n = new Date(); return `${n.getFullYear()}-${String(n.getMonth()+1).padStart(2,'0')}`; }
+
 function calcLaborInsurance(salary){
   const capped = Math.min(Math.max(salary,11100), 45800);
   return Math.round(capped * 0.125 * 0.20);
 }
-function calcHealthInsurance(salary){
-  const capped = Math.min(Math.max(salary,29500), 313000);
+function calcHealthInsurance(salary, month){
+  const capped = Math.min(Math.max(salary,minWage(month).monthly), 313000);
   return Math.round(capped * 0.0517 * 0.30);
 }
 /* 分紅：毛利達11萬門檻先發2000，超過部分每滿5000再加發1000 */
@@ -2150,14 +2173,16 @@ async function calcPayroll(){
     let hoursWorked = 0;
     prMonthlyAttendance.forEach(d=>{ if(d.in && d.out && d.out > d.in) hoursWorked += (d.out - d.in) / 3600000; });
     hoursWorked = Math.round(hoursWorked * 10) / 10;
-    const hourlyRate = emp.hourlyRate || 190;
+    const mwH = minWage(month).hourly;
+    const hourlyRate = Math.max(emp.hourlyRate || mwH, mwH); // 不得低於當月最低時薪
+    const rateRaised = (emp.hourlyRate || mwH) < mwH;
     prBaseSalary = Math.round(hoursWorked * hourlyRate);
     prTyphoonDeduction = 0;
     prLeaveDeduction = 0;
     prLaborIns = 0;
     prHealthIns = 0;
 
-    document.getElementById('pr-base').textContent = `${prBaseSalary.toLocaleString()}（本月工時 ${hoursWorked} 小時 × 時薪 ${hourlyRate} 元）`;
+    document.getElementById('pr-base').textContent = `${prBaseSalary.toLocaleString()}（本月工時 ${hoursWorked} 小時 × 時薪 ${hourlyRate} 元${rateRaised ? '，原設定 '+emp.hourlyRate+' 元低於當月最低時薪，已自動以最低時薪計算，請到員工管理更新' : ''}）`;
     document.getElementById('pr-typhoon').textContent = '不適用（PT／貼班）';
     document.getElementById('pr-typhoon-days').textContent = 'PT／貼班人員免此項扣款';
     document.getElementById('pr-leave-deduct').textContent = '不適用（PT／貼班）';
@@ -2166,7 +2191,9 @@ async function calcPayroll(){
     document.getElementById('pr-health-ins').textContent = '未自動試算，請依實際投保狀況另行處理';
   } else {
     // ---- 正職：維持原本月薪底薪邏輯 ----
-    prBaseSalary = emp.baseSalary || 29500;
+    const mwM = minWage(month).monthly;
+    prBaseSalary = Math.max(emp.baseSalary || mwM, mwM); // 不得低於當月最低工資
+    if((emp.baseSalary || mwM) < mwM) showToast(`${emp.name} 底薪 ${emp.baseSalary} 低於 ${month} 最低工資，已以 ${mwM} 試算，請到員工管理更新`);
     const dayRate = prBaseSalary / 30;
 
     const typhoonInMonth = typhoonCache.filter(t => t.store === emp.store && t.date >= monthStart && t.date <= monthEnd);
@@ -2199,7 +2226,7 @@ async function calcPayroll(){
     document.getElementById('pr-leave-detail').textContent = leaveBreakdown.length ? leaveBreakdown.join('、') : '本月無事假／病假扣款';
 
     prLaborIns = calcLaborInsurance(prBaseSalary);
-    prHealthIns = calcHealthInsurance(prBaseSalary);
+    prHealthIns = calcHealthInsurance(prBaseSalary, month);
     document.getElementById('pr-labor-ins').textContent = '-' + prLaborIns.toLocaleString();
     document.getElementById('pr-health-ins').textContent = '-' + prHealthIns.toLocaleString();
   }
@@ -2210,7 +2237,7 @@ async function calcPayroll(){
     ? lateDays.map(d=> `${d.date}（${d.in.toLocaleTimeString('zh-TW',{hour:'2-digit',minute:'2-digit'})}）`).join('、')
     : '本月無遲到紀錄';
 
-  document.getElementById('pr-hourly-rate').textContent = isPT ? (emp.hourlyRate||190) : Math.round(prBaseSalary/30/8);
+  document.getElementById('pr-hourly-rate').textContent = isPT ? Math.max(emp.hourlyRate||minWage(month).hourly, minWage(month).hourly) : Math.round(prBaseSalary/30/8);
   document.getElementById('ot-h1').value = 0; document.getElementById('ot-h2').value = 0; document.getElementById('ot-h3').value = 0; document.getElementById('ot-holiday-days').value = 0;
   document.getElementById('pr-extra-list').innerHTML = '';
   extraItemSeq = 0;
@@ -2444,24 +2471,45 @@ ${data.isPT ? '本月工資（時薪制）' : '底薪'}：${data.baseSalary.toLo
 }
 
 /* ---------- WiFi IP 授權打卡 ---------- */
+// 店內網路 IP 可以登記多個（中華電信 IP 會變、店裡可能有兩條網路）；舊資料的 authorizedIP 也算
+function storeIPs(loc){
+  const list = Array.isArray(loc?.authorizedIPs) ? loc.authorizedIPs.slice() : [];
+  if(loc?.authorizedIP && !list.includes(loc.authorizedIP)) list.push(loc.authorizedIP);
+  return list;
+}
 async function getPublicIP(){
-  const res = await fetch('https://api.ipify.org?format=json');
-  const data = await res.json();
-  return data.ip;
+  const ctrl = new AbortController();
+  const timer = setTimeout(()=>ctrl.abort(), 5000);
+  try{
+    const res = await fetch('https://api.ipify.org?format=json', { signal: ctrl.signal, cache: 'no-store' });
+    const data = await res.json();
+    return data.ip;
+  } finally { clearTimeout(timer); }
 }
 
 async function registerStoreWifi(){
   const store = document.getElementById('loc-store').value;
   try{
     const ip = await getPublicIP();
-    await db.collection('store_settings').doc(store).set({ authorizedIP: ip }, { merge:true });
-    showToast(`已登記 ${store} 授權 WiFi（目前 IP：${ip}）`);
+    await db.collection('store_settings').doc(store).set({ authorizedIP: ip, authorizedIPs: firebase.firestore.FieldValue.arrayUnion(ip) }, { merge:true });
+    showToast(`已把目前網路加入 ${store} 店內 WiFi（IP：${ip}）`);
   }catch(e){ showToast('取得 IP 失敗：'+e.message); }
 }
+async function clearStoreWifi(){
+  const store = document.getElementById('loc-store').value;
+  await db.collection('store_settings').doc(store).set({ authorizedIP: firebase.firestore.FieldValue.delete(), authorizedIPs: [] }, { merge:true });
+  showToast(`已清除 ${store} 的 WiFi 登記（清完記得在店裡重新加入）`);
+}
 
-let missedCheckinPending = false;
+// 未打卡提醒：只提醒、不鎖打卡按鈕（以前會鎖，員工常打不上卡）
+// 打卡紀錄、假單、公休三樣都讀到之後才判斷，避免「昨天有請假」還被提醒
+const missedCheckLoaded = { attend:false, leave:false, typhoon:false };
+function markMissedCheckLoaded(key){
+  missedCheckLoaded[key] = true;
+  if(CURRENT_USER && missedCheckLoaded.attend) checkMissedCheckin();
+}
 
-function computeMissingDays(uid, store, hireDate, attendRecords){
+function computeMissingDays(uid, store, hireDate, attendRecords, weeklyOff){
   const today = new Date();
   const year = today.getFullYear(), month = today.getMonth();
   const daysToCheck = today.getDate() - 1; // 檢查到昨天為止，今天還沒過完不算
@@ -2470,6 +2518,7 @@ function computeMissingDays(uid, store, hireDate, attendRecords){
     const d = new Date(year, month, day);
     const dateStr = `${year}-${String(month+1).padStart(2,'0')}-${String(day).padStart(2,'0')}`;
     if(hireDate && dateStr < hireDate) continue; // 到職前不算
+    if((weeklyOff||[]).includes(d.getDay())) continue; // 固定休假日（例如每週日）
     const hasIn = attendRecords.some(r => r.type==='in' && r.time.toDateString() === d.toDateString());
     const hasOut = attendRecords.some(r => r.type==='out' && r.time.toDateString() === d.toDateString());
     if(hasIn && hasOut) continue; // 上下班都打過卡，這天沒事
@@ -2487,36 +2536,27 @@ function formatMissingDay(m){
 }
 
 function checkMissedCheckin(){
-  // PT／貼班人員沒有固定班表，跳過未打卡檢查
+  // PT／貼班人員沒有固定班表，跳過未打卡檢查（之後改看排班表）
   if(CURRENT_USER.employType === 'parttime'){
-    missedCheckinPending = false;
     renderMyTodoList([]);
     return;
   }
+  if(!missedCheckLoaded.attend || !missedCheckLoaded.leave || !missedCheckLoaded.typhoon) return;
+
+  const missingDays = computeMissingDays(CURRENT_USER.uid, CURRENT_USER.store, CURRENT_USER.hireDate, myAttendCache, CURRENT_USER.weeklyOff);
+  renderMyTodoList(missingDays);
 
   const y = new Date(); y.setDate(y.getDate()-1);
   const dateStr = `${y.getFullYear()}-${String(y.getMonth()+1).padStart(2,'0')}-${String(y.getDate()).padStart(2,'0')}`;
+  const yMissing = missingDays.find(m => m.date === dateStr && m.missingIn);
+  if(!yMissing) return;
 
-  const missingDays = computeMissingDays(CURRENT_USER.uid, CURRENT_USER.store, CURRENT_USER.hireDate, myAttendCache);
-  renderMyTodoList(missingDays);
-
-  const hasIn = myAttendCache.some(r => r.type==='in' && r.time.toDateString() === y.toDateString());
-  if(hasIn){ missedCheckinPending = false; return; }
-
-  // 排除：昨天是公休／颱風假
-  const isClosedDay = typhoonCache.some(t => t.date === dateStr && t.store === CURRENT_USER.store);
-  if(isClosedDay){ missedCheckinPending = false; return; }
-
-  // 排除：昨天有已核准的請假
-  const onLeave = Object.values(leaveDocsCache).some(l => l.uid === CURRENT_USER.uid && l.status === 'approved' && l.start <= dateStr && dateStr <= l.end);
-  if(onLeave){ missedCheckinPending = false; return; }
-
-  missedCheckinPending = true;
+  // 同一天只跳一次視窗；不鎖打卡按鈕
+  const seenKey = `missedSeen_${CURRENT_USER.uid}_${dateStr}`;
+  try{ if(localStorage.getItem(seenKey)) return; localStorage.setItem(seenKey, '1'); }catch(e){}
   const monthList = missingDays.length > 1 ? `\n\n本月尚有 ${missingDays.length} 天未完成打卡：${missingDays.map(formatMissingDay).join('、')}` : '';
-  document.getElementById('missed-checkin-msg').textContent = `${dateStr} 未打卡，請向區經理申請補打卡，未打卡將影響當月績效評比。${monthList}`;
+  document.getElementById('missed-checkin-msg').textContent = `${dateStr} 未打卡，請向區經理申請補打卡，未打卡將影響當月績效評比。（今天仍可正常打卡）${monthList}`;
   document.getElementById('modal-missed-checkin').classList.add('active');
-  document.getElementById('clock-in-btn').disabled = true;
-  document.getElementById('clock-out-btn').disabled = true;
 }
 
 function renderMyTodoList(missingDays){
@@ -2536,34 +2576,45 @@ function renderMyTodoList(missingDays){
 }
 
 function ackMissedCheckin(){
-  missedCheckinPending = false;
   document.getElementById('modal-missed-checkin').classList.remove('active');
-  checkWifiGate();
 }
 
+// 只顯示狀態，不鎖按鈕；真正的判斷在按下打卡時做（WiFi 或定位其中一個符合就好）
 async function checkWifiGate(){
   const statusEl = document.getElementById('wifi-gate-status');
-  const inBtn = document.getElementById('clock-in-btn'), outBtn = document.getElementById('clock-out-btn');
-  statusEl.textContent = '檢查連線中…';
-  inBtn.disabled = true; outBtn.disabled = true;
-  if(missedCheckinPending) return; // 前一天未打卡尚未確認前，不開放打卡
+  setClockButtons(!clocking);
   const loc = storeLocations[getClockStore()];
-  if(!loc || !loc.authorizedIP){
-    statusEl.textContent = '本店尚未設定 WiFi 限制，可直接打卡';
-    inBtn.disabled = false; outBtn.disabled = false;
+  const ips = storeIPs(loc);
+  const hasCoord = loc && loc.lat!=null && loc.lng!=null;
+  if(!ips.length){
+    statusEl.textContent = hasCoord ? '本店沒有登記 WiFi，打卡時會用定位確認在店附近' : '本店尚未設定 WiFi 與座標，可直接打卡';
     return;
   }
+  statusEl.textContent = '檢查連線中…';
   try{
     const ip = await getPublicIP();
-    if(ip === loc.authorizedIP){
-      statusEl.textContent = '✅ 已連接店內 WiFi，可以打卡';
-      inBtn.disabled = false; outBtn.disabled = false;
-    } else {
-      statusEl.textContent = '⚠ 尚未連接店內 WiFi，請連接後按「重新檢查連線」';
-    }
+    statusEl.textContent = ips.includes(ip)
+      ? '✅ 已連接店內 WiFi，可以打卡'
+      : '📶 沒偵測到店內 WiFi，打卡時會改用定位確認。人在店裡的話：請連上店內 WiFi；iPhone 到「設定 › Wi-Fi › 店內網路旁的 ⓘ」關閉「限制 IP 位址追蹤」，並關閉 iCloud「私密轉送」';
   }catch(e){
-    statusEl.textContent = '網路連線檢查失敗，請確認網路後重試';
+    statusEl.textContent = '網路檢查失敗，打卡時會改用定位確認';
   }
+}
+function setClockButtons(enabled){
+  document.getElementById('clock-in-btn').disabled = !enabled;
+  document.getElementById('clock-out-btn').disabled = !enabled;
+}
+let abnormalPunchResolve = null;
+function askAbnormalPunch(msg){
+  document.getElementById('abnormal-punch-msg').textContent = msg;
+  document.getElementById('abnormal-punch-reason').value = '';
+  document.getElementById('modal-abnormal-punch').classList.add('active');
+  return new Promise(res=> abnormalPunchResolve = res);
+}
+function closeAbnormalPunch(reason){
+  if(reason !== null && !reason){ showToast('請填原因'); return; }
+  document.getElementById('modal-abnormal-punch').classList.remove('active');
+  if(abnormalPunchResolve){ abnormalPunchResolve(reason); abnormalPunchResolve = null; }
 }
 
 function getClockStore(){
@@ -2581,13 +2632,13 @@ function exportAttendanceCSV(){
   let q = db.collection('attendance').orderBy('createdAt','desc').limit(1000);
   if(viewStore !== '全部') q = q.where('store','==',viewStore);
   q.get().then(snap=>{
-    const rows = [['姓名','分店','類型','時間','定位備註']];
+    const rows = [['姓名','分店','類型','時間','定位備註','異常打卡原因']];
     snap.forEach(doc=>{
       const d = doc.data();
       const t = d.createdAt ? d.createdAt.toDate() : null;
       if(!t) return;
       if(t < new Date(y,m-1,1) || t > new Date(y,m-1,monthEndDate.getDate(),23,59,59)) return;
-      rows.push([d.name, d.store, d.type==='in'?'上班':'下班', t.toLocaleString('zh-TW'), d.distanceNote||'']);
+      rows.push([d.name, d.store, d.type==='in'?'上班':'下班', t.toLocaleString('zh-TW'), d.distanceNote||'', d.abnormal ? (d.abnormalReason||'異常') : '']);
     });
     if(rows.length===1){ showToast('該月無打卡紀錄'); return; }
     const csv = '\uFEFF' + rows.map(r=> r.map(c=>`"${String(c).replace(/"/g,'""')}"`).join(',')).join('\n');
@@ -2637,13 +2688,15 @@ function loadStoreLocations(){
     const info = document.getElementById('store-location-info');
     const entries = Object.entries(storeLocations);
     info.innerHTML = entries.length ? entries.map(([store,loc])=>
-      `<div class="item-meta">${store}：${(loc.lat!=null && loc.lng!=null) ? loc.lat.toFixed(5)+', '+loc.lng.toFixed(5)+'（範圍 '+(loc.radius||300)+' 公尺）' : '尚未設定座標'}${loc.authorizedIP?'　WiFi IP：'+loc.authorizedIP:''}</div>`
+      `<div class="item-meta">${store}：${(loc.lat!=null && loc.lng!=null) ? loc.lat.toFixed(5)+', '+loc.lng.toFixed(5)+'（範圍 '+(loc.radius||300)+' 公尺）' : '尚未設定座標'}${storeIPs(loc).length?'　店內 WiFi：'+storeIPs(loc).join('、'):'　未登記 WiFi'}</div>`
     ).join('') : '<div class="empty">尚未設定任何分店座標</div>';
     if(CURRENT_USER) checkWifiGate();
   });
 }
 
+let clocking = false;
 async function doClockAction(type){
+  if(clocking) return;
   const now = new Date();
   if(type === 'in' && (now.getHours() < 10 || (now.getHours() === 10 && now.getMinutes() < 50))){
     showToast("尚未到可以打卡的時間（10:50 後才能上班打卡）");
@@ -2657,27 +2710,58 @@ async function doClockAction(type){
     return;
   }
 
-  let pos = null, distanceNote = '定位擷取失敗，僅記錄時間';
-  const clockStore = getClockStore();
-  const isSupport = clockStore !== CURRENT_USER.store;
+  clocking = true;
+  setClockButtons(false);
+  const statusEl = document.getElementById('wifi-gate-status');
+  statusEl.textContent = '確認位置中…（最多約 10 秒）';
   try{
-    pos = await getGeolocation();
+    const clockStore = getClockStore();
+    const isSupport = clockStore !== CURRENT_USER.store;
     const loc = storeLocations[clockStore];
-    if(loc && loc.lat!=null && loc.lng!=null){
-      const dist = Math.round(haversineDistance(pos.lat,pos.lng,loc.lat,loc.lng));
-      distanceNote = dist <= (loc.radius||300) ? `距離店裡約 ${dist} 公尺內` : `⚠ 距離店裡約 ${dist} 公尺，超出範圍`;
-    } else {
-      distanceNote = '該分店尚未設定座標，僅記錄位置';
-    }
-  }catch(e){ /* 定位失敗仍允許打卡，只是不記錄距離 */ }
-  if(isSupport) distanceNote += `（跨店支援：${clockStore}）`;
+    const ips = storeIPs(loc);
+    const hasCoord = loc && loc.lat!=null && loc.lng!=null;
 
-  db.collection('attendance').add({
-    uid: CURRENT_USER.uid, name: CURRENT_USER.name, store: clockStore, homeStore: CURRENT_USER.store, isSupport,
-    type, lat: pos?.lat||null, lng: pos?.lng||null, distanceNote,
-    createdAt: firebase.firestore.FieldValue.serverTimestamp()
-  }).then(()=> showToast((type==='in'?'上班':'下班') + '打卡成功'))
-    .catch(e=> showToast('打卡失敗：'+e.message));
+    // 1) WiFi 2) 定位，兩個同時查
+    const [ip, pos] = await Promise.all([
+      ips.length ? getPublicIP().catch(()=>null) : Promise.resolve(null),
+      getGeolocation().catch(()=>null)
+    ]);
+    const wifiOk = ips.length > 0 && ips.includes(ip);
+    let dist = null;
+    if(pos && hasCoord) dist = Math.round(haversineDistance(pos.lat,pos.lng,loc.lat,loc.lng));
+    const radius = loc?.radius || 300;
+    const gpsOk = dist != null && dist <= radius;
+
+    let distanceNote;
+    if(!pos) distanceNote = '定位擷取失敗，僅記錄時間';
+    else if(dist == null) distanceNote = '該分店尚未設定座標，僅記錄位置';
+    else distanceNote = gpsOk ? `距離店裡約 ${dist} 公尺內` : `⚠ 距離店裡約 ${dist} 公尺，超出範圍`;
+    if(wifiOk) distanceNote = '店內 WiFi · ' + (dist != null && !gpsOk ? `定位約 ${dist} 公尺（室內定位常有誤差，以 WiFi 為準）` : distanceNote);
+    if(isSupport) distanceNote += `（跨店支援：${clockStore}）`;
+
+    // 有設 WiFi 或座標、但兩個都不符合 → 仍可打卡，但要填原因並標示異常
+    let abnormalReason = '';
+    if((ips.length || hasCoord) && !wifiOk && !gpsOk){
+      const why = !pos ? '定位沒有開或抓不到' : (dist == null ? '沒有連上店內 WiFi' : `沒有連上店內 WiFi，定位顯示離店約 ${dist} 公尺`);
+      const reason = await askAbnormalPunch(`${why}。如果你人在店裡，可以先取消，連上店內 WiFi 或打開定位後再按一次；或填原因直接打卡，主管會看到。`);
+      if(reason === null){ statusEl.textContent = '已取消打卡'; return; }
+      abnormalReason = reason.slice(0, 200);
+    }
+
+    const rec = {
+      uid: CURRENT_USER.uid, name: CURRENT_USER.name, store: clockStore, homeStore: CURRENT_USER.store, isSupport,
+      type, lat: pos?.lat||null, lng: pos?.lng||null, distanceNote, viaWifi: wifiOk,
+      createdAt: firebase.firestore.FieldValue.serverTimestamp()
+    };
+    if(abnormalReason){ rec.abnormal = true; rec.abnormalReason = abnormalReason; }
+    await db.collection('attendance').add(rec);
+    showToast((type==='in'?'上班':'下班') + '打卡成功' + (abnormalReason ? '（已標示異常）' : ''));
+  }catch(e){
+    showToast('打卡失敗：' + (e.message || e));
+  }finally{
+    clocking = false;
+    checkWifiGate();
+  }
 }
 
 let myAttendCache = [];
@@ -2698,13 +2782,13 @@ function loadMyAttendance(){
         const d = doc.data();
         const t = d.createdAt ? d.createdAt.toDate() : null;
         if(!t) return;
-        myAttendCache.push({ type:d.type, time:t, note:d.distanceNote||'', manual: d.manual||false });
+        myAttendCache.push({ type:d.type, time:t, note:d.distanceNote||'', manual: d.manual||false, abnormal: !!d.abnormal });
         if(t.toDateString()===todayStr){ if(d.type==='in' && !todayIn) todayIn=t; if(d.type==='out' && !todayOut) todayOut=t; }
       });
       document.getElementById('checkin-status').textContent =
         `今天：${todayIn ? '已上班打卡 '+todayIn.toLocaleTimeString('zh-TW') : '尚未上班打卡'}　${todayOut ? '已下班打卡 '+todayOut.toLocaleTimeString('zh-TW') : '尚未下班打卡'}`;
       renderAttendanceCalendar();
-      checkMissedCheckin();
+      markMissedCheckLoaded('attend');
     }, (err)=>{ document.getElementById('my-attendance-list').innerHTML = '<div class="empty">讀取失敗，可能需要在 Firebase 建立索引，請查看瀏覽器 Console（F12）取得建立連結</div>'; console.error(err); });
 }
 
@@ -2734,7 +2818,7 @@ function renderAttendanceCalendar(){
       const late = isLateClockIn(inRec.time);
       const bg = inRec.manual ? '#fef3c7' : (late?'#fee2e2':'#dcfce7');
       const color = inRec.manual ? 'var(--warn)' : (late?'var(--bad)':'var(--good)');
-      html += `<span class="d-tag" style="background:${bg};color:${color};font-weight:${late?'700':'400'};">上 ${inRec.time.toLocaleTimeString('zh-TW',{hour:'2-digit',minute:'2-digit'})}${inRec.manual?'（申請）':''}</span>`;
+      html += `<span class="d-tag" style="background:${bg};color:${color};font-weight:${late?'700':'400'};">上 ${inRec.time.toLocaleTimeString('zh-TW',{hour:'2-digit',minute:'2-digit'})}${inRec.manual?'（申請）':''}${inRec.abnormal?' ⚠':''}</span>`;
     }
     if(outRec){
       const bg = outRec.manual ? '#fef3c7' : '#fee2e2';
@@ -2772,7 +2856,7 @@ function loadEmpAttendance(){
       snap.forEach(doc=>{
         const d = doc.data();
         const t = d.createdAt ? d.createdAt.toDate() : null;
-        if(t) empCalCache.push({ type:d.type, time:t, manual: d.manual||false });
+        if(t) empCalCache.push({ type:d.type, time:t, manual: d.manual||false, abnormal: !!d.abnormal });
       });
       renderEmpCalendar();
     }, ()=>{ document.getElementById('emp-attendance-list').innerHTML = '<div class="empty">讀取失敗，可能需要建立索引</div>'; });
@@ -2798,7 +2882,7 @@ function renderEmpCalendar(){
       const late = isLateClockIn(inRec.time);
       const bg = inRec.manual ? '#fef3c7' : (late?'#fee2e2':'#dcfce7');
       const color = inRec.manual ? 'var(--warn)' : (late?'var(--bad)':'var(--good)');
-      html += `<span class="d-tag" style="background:${bg};color:${color};font-weight:${late?'700':'400'};">上 ${inRec.time.toLocaleTimeString('zh-TW',{hour:'2-digit',minute:'2-digit'})}${inRec.manual?'（申請）':''}</span>`;
+      html += `<span class="d-tag" style="background:${bg};color:${color};font-weight:${late?'700':'400'};">上 ${inRec.time.toLocaleTimeString('zh-TW',{hour:'2-digit',minute:'2-digit'})}${inRec.manual?'（申請）':''}${inRec.abnormal?' ⚠':''}</span>`;
     }
     if(outRec){
       const bg = outRec.manual ? '#fef3c7' : '#fee2e2';
@@ -2824,12 +2908,14 @@ function loadTeamAttendance(){
       byPerson[d.name] = byPerson[d.name] || {};
       if(d.type==='in' && !byPerson[d.name].in) byPerson[d.name].in = t;
       if(d.type==='out' && !byPerson[d.name].out) byPerson[d.name].out = t;
+      if(d.abnormal){ byPerson[d.name].abn = byPerson[d.name].abn || []; byPerson[d.name].abn.push(`${d.type==='in'?'上班':'下班'}：${d.abnormalReason||''}`); }
     });
     const list = document.getElementById('team-attendance-list');
     const names = Object.keys(byPerson);
     list.innerHTML = names.length ? names.map(n=>`
-      <div class="item"><div class="item-head"><strong>${escapeHtml(n)}</strong></div>
-      <div class="item-meta">上班：${byPerson[n].in?byPerson[n].in.toLocaleTimeString('zh-TW'):'尚未打卡'}　下班：${byPerson[n].out?byPerson[n].out.toLocaleTimeString('zh-TW'):'尚未打卡'}</div></div>
+      <div class="item"><div class="item-head"><strong>${escapeHtml(n)}</strong>${byPerson[n].abn?'<span class="mono late-tag">⚠ 異常打卡</span>':''}</div>
+      <div class="item-meta">上班：${byPerson[n].in?byPerson[n].in.toLocaleTimeString('zh-TW'):'尚未打卡'}　下班：${byPerson[n].out?byPerson[n].out.toLocaleTimeString('zh-TW'):'尚未打卡'}</div>
+      ${byPerson[n].abn?`<div class="item-meta" style="color:var(--bad);">不在店內 WiFi／店附近，原因：${escapeHtml(byPerson[n].abn.join('；'))}</div>`:''}</div>
     `).join('') : '<div class="empty">今天還沒有人打卡</div>';
   }, ()=>{ document.getElementById('team-attendance-list').innerHTML = '<div class="empty">讀取失敗，可能需要建立索引</div>'; });
 }
@@ -3183,7 +3269,7 @@ async function loadTeamTodoOverview(){
       const t = d.createdAt ? d.createdAt.toDate() : null;
       return t ? { type:d.type, time:t } : null;
     }).filter(Boolean).filter(r => `${r.time.getFullYear()}-${String(r.time.getMonth()+1).padStart(2,'0')}-01` === monthStart);
-    const missing = computeMissingDays(e.id, e.store, e.hireDate, records);
+    const missing = computeMissingDays(e.id, e.store, e.hireDate, records, e.weeklyOff);
     return { name: e.name, store: e.store, missing };
   }));
 
@@ -3237,7 +3323,8 @@ async function buildEmployeeCard(doc){
   const roleSelHtml = ROLE_OPTIONS.map(r=>`<option value="${r.v}" ${r.v===d.role?'selected':''}>${r.l}</option>`).join('');
   const levelSelHtml = LEVEL_OPTIONS.map(l=>`<option ${l===d.level?'selected':''}>${l}</option>`).join('');
   const leaveMode = d.leaveMode || 'auto';
-  const baseSalary = d.baseSalary || 29500;
+  const mw = minWage();
+  const baseSalary = d.baseSalary || mw.monthly;
   const employType = d.employType || 'fulltime';
   const autoLeave = d.hireDate ? calcAnnualLeaveDays(d.hireDate) : 0;
   const entitledLeave = leaveMode === 'custom' ? (d.customAnnualLeaveDays||0) : autoLeave;
@@ -3247,7 +3334,7 @@ async function buildEmployeeCard(doc){
   const laborSelf = calcLaborInsurance(baseSalary);
   const healthSelf = calcHealthInsurance(baseSalary);
   const laborCompany = Math.round(Math.min(Math.max(baseSalary,11100),45800) * 0.125 * 0.70);
-  const healthCompany = Math.round(Math.min(Math.max(baseSalary,29500),313000) * 0.0517 * 0.60);
+  const healthCompany = Math.round(Math.min(Math.max(baseSalary,mw.monthly),313000) * 0.0517 * 0.60);
 
   const year = new Date().getFullYear();
   const yearStart = `${year}-01-01`, yearEnd = `${year}-12-31`;
@@ -3306,11 +3393,16 @@ async function buildEmployeeCard(doc){
         <option value="parttime" ${employType==='parttime'?'selected':''}>PT／貼班（時薪）</option>
       </select>
     </div>
+    <div class="field" style="margin-bottom:6px;"><label>固定休假日（勾了的日子不用請假，也不會算沒打卡）</label>
+      <div style="display:flex;flex-wrap:wrap;gap:10px;font-size:14px;">${['日','一','二','三','四','五','六'].map((n,i)=>`<label style="display:flex;align-items:center;gap:3px;font-family:inherit;"><input type="checkbox" id="woff-${i}-${uid}" style="width:auto;" ${(d.weeklyOff||[]).includes(i)?'checked':''}>週${n}</label>`).join('')}</div>
+    </div>
     <div id="fulltime-fields-${uid}" style="display:${employType==='parttime'?'none':'block'};">
-      <div class="field" style="margin-bottom:6px;"><label>基本工資（元，未填預設 29,500）</label><input type="number" id="basesalary-${uid}" value="${baseSalary}"></div>
+      <div class="field" style="margin-bottom:6px;"><label>基本工資（元，未填預設最低工資 ${mw.monthly.toLocaleString()}）</label><input type="number" id="basesalary-${uid}" value="${baseSalary}"></div>
+      ${baseSalary < minWage('2027-01').monthly ? `<div class="item-meta" style="color:var(--bad);">⚠ 2027/1/1 起最低工資 30,900，這位底薪 ${baseSalary.toLocaleString()} 要調整</div>` : ''}
     </div>
     <div id="parttime-fields-${uid}" style="display:${employType==='parttime'?'block':'none'};">
-      <div class="field" style="margin-bottom:6px;"><label>時薪（元/小時，未填預設 190）</label><input type="number" id="hourlyrate-${uid}" value="${d.hourlyRate||190}"></div>
+      <div class="field" style="margin-bottom:6px;"><label>時薪（元/小時，未填預設最低時薪 ${mw.hourly}）</label><input type="number" id="hourlyrate-${uid}" value="${d.hourlyRate||mw.hourly}"></div>
+      ${(d.hourlyRate||mw.hourly) < minWage('2027-01').hourly ? `<div class="item-meta" style="color:var(--bad);">⚠ 2027/1/1 起最低時薪 205，這位時薪 ${d.hourlyRate||mw.hourly} 要調整</div>` : ''}
     </div>
 
     <div class="rowline">
@@ -3383,8 +3475,9 @@ function saveEmployeeProfile(uid){
     birthDate: readDateSelects('birth', uid),
     level: document.getElementById(`level-${uid}`).value,
     employType: document.getElementById(`employtype-${uid}`).value,
-    baseSalary: Number(document.getElementById(`basesalary-${uid}`).value) || 29500,
-    hourlyRate: Number(document.getElementById(`hourlyrate-${uid}`).value) || 190,
+    baseSalary: Number(document.getElementById(`basesalary-${uid}`).value) || minWage().monthly,
+    hourlyRate: Number(document.getElementById(`hourlyrate-${uid}`).value) || minWage().hourly,
+    weeklyOff: [0,1,2,3,4,5,6].filter(i => document.getElementById(`woff-${i}-${uid}`)?.checked),
     leaveMode: document.getElementById(`leavemode-${uid}`).value,
     customAnnualLeaveDays: Number(document.getElementById(`customdays-${uid}`).value) || 0,
     carryoverDays: Number(document.getElementById(`carryover-${uid}`).value) || 0

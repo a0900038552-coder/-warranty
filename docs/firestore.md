@@ -113,6 +113,9 @@ GAS `backupFirestore()` 每月 1 號 03:00 把資料表備份到 Google Drive。
 ## 專案 `warranty-system-4d18d`（舊）
 - `warranty_records` — 舊保固系統（`warranty-system.html`），1 萬多筆，之後要匯入 `care-warranty/records`
 - `employees`, `attendance`, `store_settings` — 打卡（`checkin.html`）與員工系統
+  - `employees.weeklyOff`：固定休假日，數字陣列（0=週日…6=週六），這些日子不算沒打卡
+  - `attendance.viaWifi`（是否連店內 WiFi）、`abnormal`／`abnormalReason`（不在店內 WiFi 也不在店附近仍打卡，原因最多 200 字）
+  - `store_settings.authorizedIPs`：店內 WiFi 對外 IP，可多個（舊欄位 `authorizedIP` 仍會一起看）
 - `announcements`, `internal_mails`, `leave_requests`, `resignation_requests`, `staff_requests`, `salary_records`, `typhoon_days`, `inventory_items`, `inventory_transactions`, `material_transfers` — 內部系統 V2（`staff-system.html`）
 
 ## 專案 `warranty-branch-65608`
