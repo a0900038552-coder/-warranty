@@ -79,6 +79,16 @@
       <button class="btn-ghost btn-block" style="margin-top:10px;" onclick="checkWifiGate()">🔄 重新檢查連線</button>
     </div>
 
+    <div class="card" id="abnormal-card" style="display:none;text-align:left;">
+      <h3 style="text-align:center;">⚠ 沒偵測到你在店裡</h3>
+      <p id="abnormal-msg" style="font-size:14px;line-height:1.6;"></p>
+      <div class="field"><label>原因（必填，例如：外出收件、店內網路壞了）</label><input id="abnormal-reason" maxlength="200"></div>
+      <div class="rowline">
+        <button class="btn-ghost" onclick="closeAbnormal(null)">取消</button>
+        <button class="btn-primary" style="padding:10px;font-size:14px;" onclick="closeAbnormal(document.getElementById('abnormal-reason').value.trim())">仍要打卡（標示異常）</button>
+      </div>
+    </div>
+
     <div class="card" style="text-align:left;">
       <h3 style="text-align:center;">本人最近打卡紀錄</h3>
       <div id="my-attendance-list"><div class="empty">載入中…</div></div>
@@ -139,11 +149,20 @@ auth.onAuthStateChanged(user=>{
   }
 });
 
-/* ---------- WiFi IP 授權打卡 ---------- */
+/* ---------- 店內 WiFi／定位：其中一個符合就能打卡；都不符合仍可打，但要填原因並標示異常 ---------- */
+function storeIPs(loc){
+  const list = Array.isArray(loc?.authorizedIPs) ? loc.authorizedIPs.slice() : [];
+  if(loc?.authorizedIP && !list.includes(loc.authorizedIP)) list.push(loc.authorizedIP);
+  return list;
+}
 async function getPublicIP(){
-  const res = await fetch('https://api.ipify.org?format=json');
-  const data = await res.json();
-  return data.ip;
+  const ctrl = new AbortController();
+  const timer = setTimeout(()=>ctrl.abort(), 5000);
+  try{
+    const res = await fetch('https://api.ipify.org?format=json', { signal: ctrl.signal, cache: 'no-store' });
+    const data = await res.json();
+    return data.ip;
+  } finally { clearTimeout(timer); }
 }
 function loadStoreLocations(){
   db.collection('store_settings').onSnapshot(snap=>{
@@ -152,26 +171,40 @@ function loadStoreLocations(){
     checkWifiGate();
   });
 }
+let clocking = false;
+function setClockButtons(enabled){
+  document.getElementById('clock-in-btn').disabled = !enabled;
+  document.getElementById('clock-out-btn').disabled = !enabled;
+}
 async function checkWifiGate(){
   const statusEl = document.getElementById('wifi-gate-status');
-  const inBtn = document.getElementById('clock-in-btn'), outBtn = document.getElementById('clock-out-btn');
-  statusEl.textContent = '檢查連線中…';
-  inBtn.disabled = true; outBtn.disabled = true;
+  setClockButtons(!clocking);
   const loc = storeLocations[CURRENT_USER.store];
-  if(!loc || !loc.authorizedIP){
-    statusEl.textContent = '本店尚未設定 WiFi 限制，可直接打卡';
-    inBtn.disabled = false; outBtn.disabled = false;
+  const ips = storeIPs(loc);
+  const hasCoord = loc && loc.lat!=null && loc.lng!=null;
+  if(!ips.length){
+    statusEl.textContent = hasCoord ? '本店沒有登記 WiFi，打卡時會用定位確認在店附近' : '本店尚未設定 WiFi 與座標，可直接打卡';
     return;
   }
+  statusEl.textContent = '檢查連線中…';
   try{
     const ip = await getPublicIP();
-    if(ip === loc.authorizedIP){
-      statusEl.textContent = '✅ 已連接店內 WiFi，可以打卡';
-      inBtn.disabled = false; outBtn.disabled = false;
-    } else {
-      statusEl.textContent = '⚠ 尚未連接店內 WiFi，請連接後按「重新檢查連線」';
-    }
-  }catch(e){ statusEl.textContent = '網路連線檢查失敗，請確認網路後重試'; }
+    statusEl.textContent = ips.includes(ip)
+      ? '✅ 已連接店內 WiFi，可以打卡'
+      : '📶 沒偵測到店內 WiFi，打卡時會改用定位確認。人在店裡的話：請連上店內 WiFi；iPhone 到「設定 › Wi-Fi › 店內網路旁的 ⓘ」關閉「限制 IP 位址追蹤」，並關閉 iCloud「私密轉送」';
+  }catch(e){ statusEl.textContent = '網路檢查失敗，打卡時會改用定位確認'; }
+}
+let abnormalResolve = null;
+function askAbnormal(msg){
+  document.getElementById('abnormal-msg').textContent = msg;
+  document.getElementById('abnormal-reason').value = '';
+  document.getElementById('abnormal-card').style.display = 'block';
+  return new Promise(res=> abnormalResolve = res);
+}
+function closeAbnormal(reason){
+  if(reason !== null && !reason){ showToast('請填原因'); return; }
+  document.getElementById('abnormal-card').style.display = 'none';
+  if(abnormalResolve){ abnormalResolve(reason); abnormalResolve = null; }
 }
 
 function getGeolocation(){
@@ -193,22 +226,52 @@ function haversineDistance(lat1,lng1,lat2,lng2){
 }
 
 async function doClockAction(type){
-  let pos = null, distanceNote = '定位擷取失敗，僅記錄時間';
+  if(clocking) return;
+  clocking = true;
+  setClockButtons(false);
+  const statusEl = document.getElementById('wifi-gate-status');
+  statusEl.textContent = '確認位置中…（最多約 10 秒）';
   try{
-    pos = await getGeolocation();
     const loc = storeLocations[CURRENT_USER.store];
-    if(loc && loc.lat){
-      const dist = Math.round(haversineDistance(pos.lat,pos.lng,loc.lat,loc.lng));
-      distanceNote = dist <= (loc.radius||300) ? `距離店裡約 ${dist} 公尺內` : `⚠ 距離店裡約 ${dist} 公尺，超出範圍`;
-    } else { distanceNote = '該分店尚未設定座標，僅記錄位置'; }
-  }catch(e){}
+    const ips = storeIPs(loc);
+    const hasCoord = loc && loc.lat!=null && loc.lng!=null;
+    const [ip, pos] = await Promise.all([
+      ips.length ? getPublicIP().catch(()=>null) : Promise.resolve(null),
+      getGeolocation().catch(()=>null)
+    ]);
+    const wifiOk = ips.length > 0 && ips.includes(ip);
+    let dist = null;
+    if(pos && hasCoord) dist = Math.round(haversineDistance(pos.lat,pos.lng,loc.lat,loc.lng));
+    const gpsOk = dist != null && dist <= (loc?.radius||300);
 
-  db.collection('attendance').add({
-    uid: CURRENT_USER.uid, name: CURRENT_USER.name, store: CURRENT_USER.store,
-    type, lat: pos?.lat||null, lng: pos?.lng||null, distanceNote,
-    createdAt: firebase.firestore.FieldValue.serverTimestamp()
-  }).then(()=> showToast((type==='in'?'上班':'下班') + '打卡成功'))
-    .catch(e=> showToast('打卡失敗：'+e.message));
+    let distanceNote;
+    if(!pos) distanceNote = '定位擷取失敗，僅記錄時間';
+    else if(dist == null) distanceNote = '該分店尚未設定座標，僅記錄位置';
+    else distanceNote = gpsOk ? `距離店裡約 ${dist} 公尺內` : `⚠ 距離店裡約 ${dist} 公尺，超出範圍`;
+    if(wifiOk) distanceNote = '店內 WiFi · ' + (dist != null && !gpsOk ? `定位約 ${dist} 公尺（室內定位常有誤差，以 WiFi 為準）` : distanceNote);
+
+    let abnormalReason = '';
+    if((ips.length || hasCoord) && !wifiOk && !gpsOk){
+      const why = !pos ? '定位沒有開或抓不到' : (dist == null ? '沒有連上店內 WiFi' : `沒有連上店內 WiFi，定位顯示離店約 ${dist} 公尺`);
+      const reason = await askAbnormal(`${why}。如果你人在店裡，可以先取消，連上店內 WiFi 或打開定位後再按一次；或填原因直接打卡，主管會看到。`);
+      if(reason === null){ statusEl.textContent = '已取消打卡'; return; }
+      abnormalReason = reason.slice(0, 200);
+    }
+
+    const rec = {
+      uid: CURRENT_USER.uid, name: CURRENT_USER.name, store: CURRENT_USER.store,
+      type, lat: pos?.lat||null, lng: pos?.lng||null, distanceNote, viaWifi: wifiOk,
+      createdAt: firebase.firestore.FieldValue.serverTimestamp()
+    };
+    if(abnormalReason){ rec.abnormal = true; rec.abnormalReason = abnormalReason; }
+    await db.collection('attendance').add(rec);
+    showToast((type==='in'?'上班':'下班') + '打卡成功' + (abnormalReason ? '（已標示異常）' : ''));
+  }catch(e){
+    showToast('打卡失敗：' + (e.message || e));
+  }finally{
+    clocking = false;
+    checkWifiGate();
+  }
 }
 
 function loadMyAttendance(){
@@ -226,7 +289,7 @@ function loadMyAttendance(){
           if(t && t.toDateString()===todayStr){ if(d.type==='in' && !todayIn) todayIn=t; if(d.type==='out' && !todayOut) todayOut=t; }
           const div = document.createElement('div');
           div.className = 'item';
-          div.innerHTML = `<strong>${d.type==='in'?'上班':'下班'}打卡</strong> <span class="mono">${t?t.toLocaleString('zh-TW'):''}</span><div class="item-meta">${d.distanceNote||''}</div>`;
+          div.innerHTML = `<strong>${d.type==='in'?'上班':'下班'}打卡</strong> <span class="mono">${t?t.toLocaleString('zh-TW'):''}</span><div class="item-meta">${d.distanceNote||''}${d.abnormal?'　⚠ 異常打卡':''}</div>`;
           list.appendChild(div);
         });
       }
