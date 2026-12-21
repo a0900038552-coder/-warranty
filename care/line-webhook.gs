@@ -42,7 +42,8 @@ var CARE_INTRO = '🛡 Repair CARE+ 延長保固\n\n' +
 // 公開設定（與保固系統網頁相同，非機密）
 var FIREBASE_API_KEY = 'AIzaSyD04ZMXIt8Oo3hjm5qsMaKiLXYzp_9YKwA';
 var FIREBASE_PROJECT_ID = 'care-warranty';
-var BOT_EMAIL = 'linebot@grandmasterfix.com.tw';
+// 機器人帳號：指令碼屬性 BOT_EMAIL（沒設就用舊的）。舊網域 grandmasterfix.com.tw 不是自己的，忘記密碼信會寄到別人那裡 → 改用自己網域的信箱
+var BOT_EMAIL = (PropertiesService.getScriptProperties().getProperty('BOT_EMAIL') || 'linebot@grandmasterfix.com.tw').toLowerCase();
 var CAT_LABEL = { screen: '液晶／螢幕', battery: '電池', port: '尾插排／板', camera: '前後鏡頭', board: '主機板 IC', flex: '排線類', used: '中古機' };
 
 function prop_(k) {
@@ -99,7 +100,7 @@ function doGet(e) {
   if (p.action === 'prices') return json_(pricesPublic_(String(p.store || '')));   // 官網維修查價（10 分鐘快取）
   if (p.action === 'buyback') return json_(buybackPublic_());   // 中古機收購估價頁 sell/（10 分鐘快取）
   if (p.action === 'showcase') return ContentService.createTextOutput(showcasePublic_()).setMimeType(ContentService.MimeType.JSON);
-  if (p.action === 'autoReplyTest') {   // 測試：這句話在某間店會不會觸發自動回覆（不會真的傳訊息）
+  if (p.action === 'autoReplyTest' && p.k && p.k === PropertiesService.getScriptProperties().getProperty('QUOTE_KEY')) {   // 測試：這句話在某間店會不會觸發自動回覆（不會真的傳訊息）；要帶 &k=QUOTE_KEY，不然別人能列出全部關鍵字
     var st = STORES[p.store] || STORES.nanzi, rows = autoReplyRows_(), q = String(p.q || '').replace(/\s+/g, '').toLowerCase(), hit = -1;
     for (var i = 0; i < rows.length; i++) { var r = rows[i]; if ((r.branch === '全部' || r.branch === st.branch) && r.keys.some(function (k) { return q.indexOf(k) >= 0; })) { hit = i; break; } }
     return json_({ store: st.branch, rows: rows.length, keys: rows.map(function (r) { return r.keys.join('、') + '｜' + r.branch; }), hit: hit, reply: hit >= 0 ? rows[hit].text.slice(0, 60) : '' });
@@ -168,7 +169,7 @@ function handleEvent_(ev, store, token) {
   if (ev.type === 'message' && ev.message.type === 'text') {
     var raw = String(ev.message.text || '');
     if (/^\s*\d{5}\s*$/.test(raw) && depositLast5_(ev, store, token, userId, raw.trim())) return;   // 匯款末五碼
-    var onum = raw.match(/訂單\s*[#＃]?\s*(U\d{7})/i);
+    var onum = raw.match(/訂單\s*[#＃]?\s*(U\d{7,8})/i);
     if (onum) { orderPayInfo_(ev, store, token, userId, onum[1].toUpperCase()); return; }
     if (/^📅\s*預約申請/.test(raw)) { handleBooking_(ev, store, token, userId, raw); return; }
     var acc = raw.match(/^接受改約\s*#?([A-Za-z0-9]+)$/);
@@ -985,11 +986,13 @@ function handleBooking_(ev, store, token, userId, raw) {
     if (!sh.getRange(1, 10).getValue()) sh.getRange(1, 10).setValue('ID').setFontWeight('bold').setBackground('#16181d').setFontColor('#ffffff');
     sh.appendRow([
       Utilities.formatDate(new Date(), 'Asia/Taipei', 'yyyy/MM/dd HH:mm'), store.branch,
-      f['姓名'] || '', "'" + (f['電話'] || ''), f['機型'] || '', f['問題'] || '', f['希望時間'] || '', [f['備註'], pnote].filter(Boolean).join('／'), '待確認', bid
+      sheetText_(f['姓名']), "'" + (f['電話'] || ''), sheetText_(f['機型']), sheetText_(f['問題']), sheetText_(f['希望時間']), sheetText_([f['備註'], pnote].filter(Boolean).join('／')), '待確認', bid
     ]);
   } catch (err) { console.error('預約寫入試算表失敗：' + err); }
 }
 
+// 寫進試算表的客人文字：開頭是 = + - @ 會被當成公式執行 → 前面加 ' 當純文字
+function sheetText_(v) { v = String(v == null ? '' : v); return /^[=+\-@]/.test(v) ? "'" + v : v; }
 function storeKey_(store) { for (var k in STORES) if (STORES[k] === store) return k; return ''; }
 function storeByBranch_(branch) { for (var k in STORES) if (STORES[k].branch === branch) return STORES[k]; return null; }
 var ADDON_TEXT_ = { type: 'text', text: '🎁 維修客人專屬加價購\n修好當天順便貼，滿版保護貼加購只要 $250！\n想加購的話到店時跟我們說，或直接在這裡留言 👇' };
@@ -1510,7 +1513,7 @@ function orderSubmitLocked_(req, c, t, d, name, phone, o) {
     var picked = d.acc.items.filter(function (x, i) { return keep.indexOf(i) >= 0; });
     if (picked.length) ac = accTotals_(picked);
   }
-  var now = new Date(), dep = 0, orderNo = 'U' + Utilities.formatDate(now, 'Asia/Taipei', 'MMdd') + ('00' + Math.floor(Math.random() * 1000)).slice(-3);
+  var now = new Date(), dep = 0, orderNo = 'U' + Utilities.formatDate(now, 'Asia/Taipei', 'MMdd') + ('000' + Math.floor(Math.random() * 10000)).slice(-4);
   var viewKey = Utilities.getUuid().replace(/-/g, '').slice(0, 24), st = STORES[d.store] || storeByBranch_(o.it.branch);
   var rid = createDoc_('reservations', { usedId: o.it.id, model: itemTitle_(o.it), branch: o.it.branch, price: Number(o.it.price), deposit: dep,
     method: method, last5: '', reported: false, userId: d.userId, store: d.store, name: name, phone: phone, lineName: lineName_(d.userId, prop_(st.tokenProp)),
@@ -2149,7 +2152,7 @@ var STORE_ADDR = { '楠梓店': '高雄市楠梓區楠梓路10號', '德賢店':
 /* ═══ 登入通知：員工帳號在「沒用過的裝置」登入時，用報價機器人私訊老闆；名單外的帳號登入一律通知 ═══
  * 名單要跟 firestore.rules 一致（rules 才是真正擋資料的地方，這裡只負責通知）
  */
-var ALLOWED_EMAILS = ['a0900038552@gmail.com', 'soso770724@gmail.com', 'i0935349954@gmail.com', 'i0935349455@gmail.com', 'linebot@grandmasterfix.com.tw'];
+var ALLOWED_EMAILS = ['a0900038552@gmail.com', 'soso770724@gmail.com', 'i0935349954@gmail.com', 'i0935349455@gmail.com', BOT_EMAIL];
 function loginAlert_(req) {
   var who = UrlFetchApp.fetch('https://identitytoolkit.googleapis.com/v1/accounts:lookup?key=' + FIREBASE_API_KEY, {
     method: 'post', contentType: 'application/json', muteHttpExceptions: true, payload: JSON.stringify({ idToken: req.idToken || '' }) });
@@ -2161,12 +2164,17 @@ function loginAlert_(req) {
   var isNew = known.indexOf(dev) < 0;
   if (allowed && !isNew) return { ok: true, allowed: true };
   if (allowed) { known.push(dev); props.setProperty(key, JSON.stringify(known.slice(-30))); }
+  if (!allowed) {   // 名單外：任何人都能自己註冊帳號一直登入 → 每小時最多通知 1 次，免得把小幫手的訊息額度用光
+    var c = CacheService.getScriptCache(), cnt = Number(c.get('la_out_n') || 0);
+    c.put('la_out_n', String(cnt + 1), 3600);
+    if (cnt > 0) return { ok: true, allowed: false };
+  }
   var when = Utilities.formatDate(new Date(), 'Asia/Taipei', 'M/d HH:mm');
   var msg = allowed
     ? '🔐 新裝置登入通知\n\n帳號：' + email + '\n時間：' + when + '\n裝置：' + uaShort_(req.ua) + '\n頁面：' + String(req.page || '').slice(0, 30) +
       '\n\n是你或員工本人就不用理會。\n不是的話：請立刻到 Firebase 改這個帳號的密碼，或請 Claude 協助把它停用。'
     : '⚠️ 名單外的帳號嘗試登入\n\n帳號：' + (email || '（不明）') + '\n時間：' + when + '\n裝置：' + uaShort_(req.ua) +
-      '\n\n這個帳號看不到任何資料（已被資料庫規則擋下）。如果不是你建立的，可以到 Firebase 把它刪除。';
+      '\n\n這個帳號看不到任何資料（已被資料庫規則擋下）。如果不是你建立的，可以到 Firebase 把它刪除。\n（名單外的登入 1 小時內只通知這一次）';
   notifyOwner_(msg);
   return { ok: true, allowed: allowed };
 }
@@ -2189,8 +2197,9 @@ function refundNotice_(req) {
     method: 'post', contentType: 'application/json', muteHttpExceptions: true, payload: JSON.stringify({ idToken: req.idToken || '' }) });
   if (who.getResponseCode() !== 200) return { ok: false, error: '登入已失效，請重新登入' };
   var staff = String((JSON.parse(who.getContentText()).users || [{}])[0].email || '').toLowerCase();
-  if (ALLOWED_EMAILS.indexOf(staff) < 0) return { ok: false, error: '沒有權限' };
-  var rf = getDoc_('records/' + String(req.id || '').replace(/[^\w\-]/g, ''));
+  if (ALLOWED_EMAILS.indexOf(staff) < 0 || staff === BOT_EMAIL) return { ok: false, error: '沒有權限' };
+  req.id = String(req.id || '').replace(/[^\w\-]/g, '');
+  var rf = req.id ? getDoc_('records/' + req.id) : null;
   if (!rf || rf.kind !== 'refund') return { ok: false, error: '找不到這筆退修紀錄' };
   var store = storeByBranch_(rf.branch); if (!store) return { ok: false, error: '分店不正確' };
   // 找客人綁定的 LINE（CARE+ 登錄時記下的）
@@ -2360,7 +2369,7 @@ function createPhoneBooking_(f, by, via) {
     try {
       SpreadsheetApp.openById(sid).getSheets()[0].appendRow([
         Utilities.formatDate(new Date(), 'Asia/Taipei', 'yyyy/MM/dd HH:mm'), f.branch,
-        f.name || '', "'" + (f.phone || ''), f.model || '', f.issues || '', f.wish || '', ('📞電話預約 ' + (f.note || '')).trim(), STATUS_ZH.confirmed, id ]);
+        sheetText_(f.name), "'" + (f.phone || ''), sheetText_(f.model), sheetText_(f.issues), sheetText_(f.wish), ('📞電話預約 ' + (f.note || '')).trim(), STATUS_ZH.confirmed, id ]);
     } catch (err) { console.error('電話預約寫入試算表失敗：' + err); }
   }
   var w = null; try { w = watchOf_(f.phone); } catch (e) {}
@@ -2405,7 +2414,10 @@ function webBooking_(b) {
   var cache = CacheService.getScriptCache();
   if (cache.get('wb_' + f.phone)) return { ok: false, error: '這支電話剛剛已經送出預約了，門市會盡快打電話跟您確認 🙏' };
   var n = Number(cache.get('wb_count') || 0);
-  if (n >= 30) return { ok: false, error: '目前預約太多，請稍後再試，或直接打電話給門市' };
+  if (n >= 30) {   // 一小時超過 30 筆多半是有人亂灌：擋下來，並通知老闆一次
+    if (!cache.get('wb_full_told')) { cache.put('wb_full_told', '1', 3600); try { notifyOwner_('⚠️ 網頁預約 1 小時內超過 30 筆，可能有人在亂送，先暫停收單到下個小時。\n真的客人會看到「請直接打電話給門市」。'); } catch (e) {} }
+    return { ok: false, error: '目前預約太多，請稍後再試，或直接打電話給門市' };
+  }
   cache.put('wb_count', String(n + 1), 3600);
   cache.put('wb_' + f.phone, '1', 600);
   var price = f.quote.replace(/[（(].*$/, '').replace(/[^\d～~\-]/g, '').replace(/[~\-]/g, '～');
@@ -2422,14 +2434,14 @@ function webBooking_(b) {
     try {
       SpreadsheetApp.openById(sid).getSheets()[0].appendRow([
         Utilities.formatDate(new Date(), 'Asia/Taipei', 'yyyy/MM/dd HH:mm'), store.branch,
-        f.name, "'" + f.phone, f.model, f.issues, f.wish, ('🌐' + srcZh + '預約 ' + note.replace(/\n/g, '／')).trim(), '待確認', id ]);
+        sheetText_(f.name), "'" + f.phone, sheetText_(f.model), sheetText_(f.issues), sheetText_(f.wish), ('🌐' + srcZh + '預約 ' + note.replace(/\n/g, '／')).trim(), '待確認', id ]);
     } catch (err) { console.error('網頁預約寫入試算表失敗：' + err); }
   }
   var w = null; try { w = watchOf_(f.phone); } catch (e) {}
-  try {
+  if (n < 8) try {   // 每小時前 8 筆才一筆一筆推 LINE（省小幫手訊息額度）；之後的照樣進「預約管理」
     notifyOwner_('🌐 新的' + srcZh + '預約（' + store.branch + '）\n\n👤 ' + f.name + '　📞 ' + f.phone + '\n📱 ' + f.model + '｜' + f.issues +
       '\n🕐 ' + f.wish + (note ? '\n📝 ' + note : '') + (w ? '\n\n' + watchText_(w) : '') +
-      '\n\n客人沒有 LINE，請打電話確認後，到保固系統「預約管理」按「已電話確認」。');
+      '\n\n客人沒有 LINE，請打電話確認後，到保固系統「預約管理」按「已電話確認」。' + (n === 7 ? '\n\n（這小時網頁預約比較多，之後的不再一筆筆通知，請直接看預約管理）' : ''));
   } catch (err) { console.error(err); }
   return { ok: true, id: id };
 }
@@ -3172,19 +3184,19 @@ function modelOf_(s) {
   return null;
 }
 
-/* ───────── 每月自動備份：把 Firestore 全部資料存到 Google 雲端硬碟 ─────────
+/* ───────── 每週自動備份：把 Firestore 全部資料存到 Google 雲端硬碟 ─────────
  * 第一次：在編輯器上方選 setupBackup → 執行（會跳出 Google 授權，允許存取雲端硬碟）。
- * 之後每月 1 號凌晨 3 點自動備份到雲端硬碟「復原者系統備份」資料夾，保留 1 年。
+ * 之後每週日（公休）凌晨 3 點自動備份到雲端硬碟「復原者系統備份」資料夾，保留 1 年。
  * 失敗會用小幫手 LINE 通知老闆。需要時也可以手動執行 backupFirestore 立刻備份一次。
- *   （免費方案每天只有 5 萬次讀取，全部備份一次要讀每一筆資料，所以一個月一次）
+ *   （免費方案每天只有 5 萬次讀取，全部備份一次要讀每一筆資料，所以排在公休的週日；改成每週後要重新執行一次 setupBackup）
  * 檔案是 .json.gz（原始格式，可以完整還原）。還原請交給 Claude 處理（restoreBackup_）。
  */
 var BACKUP_FOLDER = '復原者系統備份';
 function setupBackup() {
   ScriptApp.getProjectTriggers().forEach(function (t) { if (t.getHandlerFunction() === 'backupFirestore') ScriptApp.deleteTrigger(t); });
-  ScriptApp.newTrigger('backupFirestore').timeBased().onMonthDay(1).atHour(3).inTimezone('Asia/Taipei').create();
+  ScriptApp.newTrigger('backupFirestore').timeBased().onWeekDay(ScriptApp.WeekDay.SUNDAY).atHour(3).inTimezone('Asia/Taipei').create();
   var r = backupFirestore();
-  notifyOwner_('🗄️ 每月自動備份已開啟（每月 1 號凌晨 3 點）\n第一份備份完成：' + r.docs + ' 筆資料、' + r.cols + ' 個資料表\n存在 Google 雲端硬碟「' + BACKUP_FOLDER + '」資料夾。');
+  notifyOwner_('🗄️ 每週自動備份已開啟（每週日凌晨 3 點）\n第一份備份完成：' + r.docs + ' 筆資料、' + r.cols + ' 個資料表\n存在 Google 雲端硬碟「' + BACKUP_FOLDER + '」資料夾。');
   return r;
 }
 function backupFolder_() {
@@ -3233,7 +3245,7 @@ function backupFirestore() {
     PropertiesService.getScriptProperties().setProperty('BACKUP_LAST', day + ' ' + total);
     return { docs: total, cols: cols.length, file: blob.getName() };
   } catch (err) {
-    notifyOwner_('⚠️ 系統每月備份失敗\n' + String(err && err.message || err).slice(0, 300) + '\n請告訴 Claude 處理。');
+    notifyOwner_('⚠️ 系統每週備份失敗\n' + String(err && err.message || err).slice(0, 300) + '\n請告訴 Claude 處理。');
     throw err;
   }
 }
