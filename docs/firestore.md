@@ -127,6 +127,9 @@ GAS `backupFirestore()` 每月 1 號 03:00 把資料表備份到 Google Drive。
   - `store_settings/shift_templates` — 常用班別 `list: [{name,start,end}]`
   - `coaching_records` — 輔導紀錄：`uid`、`name`、`store`、`date`、`kind`（輔導／口頭提醒／書面警告／表揚／其他）、`title`、`content`（≤3000 字）、`deadline`、`shared`（給員工看）、`staffReadAt`、`by`、`byUid`、`createdAt`。主管看全部；`shared: true` 的本人看得到、只能按已讀
   - `private_settings/ics` — 手機行事曆訂閱網址的亂碼 `key`（只有主管讀寫；GAS `staffIcs_` 用它驗證）
+  - `private_settings/grade_table` — 職級表 `levels: { 等級名: { base, allowance, tech, rule } }`（只有主管）；員工資料選等級會把合計＋`employees.payAdjust` 填進 `baseSalary`
+  - `employees.payAdjust`（個人加減）、`certs`（證照／技術認證文字）、`levelHistory`（陣列 `{from,to,date,by}`，改等級時自動加）
+  - `salary_records/{uid}_{YYYY-MM}` — 每月薪資單（2026-12 起固定文件 ID；更早的是 add() 產生的試算紀錄）：試算欄位＋`status`（`draft` 草稿／`final` 已結算）、`finalizedBy`、`finalizedAt`、`unlockLog`（解鎖紀錄）、`compPayoutHours`（12 月到期補休折現時數，結算時同步建 `comp_leave/payout_{uid}_{年}` 扣掉）、`staffReadAt`。員工只讀得到自己 `final` 的，只能寫 `staffReadAt`
 - `announcements`, `internal_mails`, `leave_requests`, `resignation_requests`, `staff_requests`, `salary_records`, `typhoon_days`, `comp_leave`, `shifts`, `coaching_records`, `private_settings`, `inventory_items`, `inventory_transactions`, `material_transfers` — 內部系統 V2（`staff-system.html`）
 
 ## 專案 `warranty-branch-65608`

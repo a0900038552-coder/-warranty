@@ -144,6 +144,8 @@
   .shift-chip{display:inline-block;background:#dbeafe;color:var(--blue);border-radius:6px;padding:1px 5px;font-weight:700;font-size:11px;}
   .bal-row{display:flex;justify-content:space-between;gap:8px;border-top:1px solid var(--line);padding:8px 0;font-size:14px;} .bal-row b{font-size:18px;}
   .hint{font-size:12px;color:var(--ink-soft);margin-top:-6px;}
+  .slip{width:100%;border-collapse:collapse;font-size:13px;} .slip td{border-bottom:1px solid var(--line);padding:6px 4px;} .slip td:last-child{text-align:right;white-space:nowrap;} .slip tr.total td{font-weight:900;font-size:16px;border-top:2px solid var(--ink);}
+  .grade-in{width:84px;padding:5px 6px;font-size:13px;}
   .cal-day .d-num{color:var(--mute);font-size:11px;font-weight:600;}
   .cal-day .d-tag{background:#fee2e2;color:var(--copper-dark);border-radius:4px;padding:1px 3px;font-size:10px;margin-top:2px;display:block;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;}
 
@@ -226,6 +228,7 @@
       <button id="tab-inv" onclick="switchTab('inv')" style="display:none;">📦 庫存管理</button><!-- 2026-12 停用：庫存改用正航，資料保留 -->
       <button id="tab-staff" onclick="switchTab('staff')" style="display:none;">👤 員工管理</button>
       <button id="tab-payroll" onclick="switchTab('payroll')" style="display:none;">💰 薪資管理</button>
+      <button id="tab-mypay" onclick="switchTab('mypay')">🧾 我的薪資單</button>
     </aside>
 
     <main>
@@ -367,6 +370,10 @@
       <div class="card" id="my-mail-todo-card" style="display:none;">
         <h3>未讀信件</h3>
         <div id="my-mail-todo-list"></div>
+      </div>
+      <div class="card" id="my-pay-todo-card" style="display:none;">
+        <h3>新的薪資單</h3>
+        <div id="my-pay-todo-list"></div>
       </div>
       <div class="card" id="my-coach-card" style="display:none;">
         <h3>主管給你的紀錄（輔導／表揚）</h3>
@@ -571,6 +578,12 @@
         </div>
         <div id="staff-list"><div class="empty">載入中…</div></div>
       </div>
+      <div class="card" id="grade-card">
+        <h3>職級表（等級對應薪資）</h3>
+        <p class="hint">設好每個等級的底薪、職務加給、技術津貼，員工資料選等級就會自動帶出薪資（還可以加「個人加減」）。只有主管看得到。</p>
+        <div id="grade-table" style="overflow-x:auto;"><div class="empty">載入中…</div></div>
+        <button class="btn-primary btn-block" style="margin-top:8px;" onclick="saveGradeTable()">儲存職級表</button>
+      </div>
       <div class="card" id="coach-card">
         <h3>📝 輔導紀錄</h3>
         <p class="hint">記錄輔導、提醒、表揚。預設只有主管看得到；勾「給員工看」的，員工會在「待辦事項」看到並按已讀。勞資有爭議時這是重要紀錄。</p>
@@ -592,6 +605,16 @@
 
     <!-- PAYROLL PANEL -->
     <section id="panel-payroll" class="panel">
+      <div class="card" id="close-card">
+        <h3>每月結算</h3>
+        <p class="hint">① 先把待處理的事清掉（假單、補打卡、缺卡）→ ② 每個人按「試算」→ ③ 檢查、加獎金或備註 → ④ 按「結算並發薪資單」，員工就能在「🧾 我的薪資單」看到。</p>
+        <div class="rowline">
+          <div class="field"><label>月份</label><input type="month" id="close-month"></div>
+          <div class="field" style="display:flex;align-items:flex-end;"><button class="btn-primary btn-block" onclick="loadMonthClose()">檢查這個月</button></div>
+        </div>
+        <div id="close-issues"></div>
+        <div id="close-list"></div>
+      </div>
       <div class="card">
         <h3>月薪試算</h3>
         <div class="field"><label>選擇員工</label><select id="pr-employee"></select></div>
@@ -640,10 +663,22 @@
             <div class="item-head"><strong>建議薪資試算</strong><span class="mono" id="pr-suggested" style="font-size:18px;"></span></div>
           </div>
 
-          <button class="btn-primary btn-block" style="margin-top:10px;" onclick="savePayrollRecord()">儲存此次試算</button>
+          <div id="pr-status" class="item-meta" style="margin-top:10px;"></div>
+          <button class="btn-primary btn-block" style="margin-top:10px;" id="pr-save-btn" onclick="savePayrollRecord()">儲存草稿</button>
+          <button class="btn-good btn-block" style="margin-top:8px;" id="pr-final-btn" onclick="finalizePayroll()">④ 結算並發薪資單給員工</button>
+          <button class="btn-bad btn-block" style="margin-top:8px;display:none;" id="pr-unlock-btn" onclick="unlockPayroll()">解鎖這個月（要重算時才用，會留紀錄）</button>
           <button class="btn-ghost btn-block" style="margin-top:8px;" onclick="printPayslip()">列印／另存 PDF（薪資單＋評分表＋打卡表）</button>
-          <button class="btn-good btn-block" style="margin-top:8px;" onclick="emailPayslip()">寄送給員工（開啟郵件）</button>
+          <button class="btn-ghost btn-block" style="margin-top:8px;" onclick="emailPayslip()">寄送給員工（開啟郵件，舊方式）</button>
         </div>
+      </div>
+    </section>
+
+    <!-- MY PAYSLIPS -->
+    <section id="panel-mypay" class="panel">
+      <div class="card">
+        <h3>我的薪資單</h3>
+        <p class="hint">主管結算後就會出現在這裡（勞基法規定要給工資明細）。對金額有疑問，請在「內部信件」反映。</p>
+        <div id="mypay-list"><div class="empty">載入中…</div></div>
       </div>
     </section>
     </main>
@@ -811,6 +846,15 @@
       <div class="field"><label>安全庫存</label><input type="number" id="new-item-min" value="2" min="0"></div>
     </div>
     <button class="btn-primary btn-block" onclick="confirmAddItem()">新增</button>
+  </div>
+</div>
+
+<!-- MODAL: payslip view (staff) -->
+<div class="modal-bg" id="modal-payslip">
+  <div class="modal">
+    <button class="modal-close" onclick="closeModal('modal-payslip')">&times;</button>
+    <h3 id="payslip-title">薪資單</h3>
+    <div id="payslip-body"></div>
   </div>
 </div>
 
@@ -1243,6 +1287,7 @@ function enterApp(){
   loadMyBalance();
   loadMyShifts();
   loadMyCoachRecords();
+  loadMyPayslips();
   loadAnnouncements();
   loadTyphoonDays();
   loadLeaveRequests();
@@ -1258,7 +1303,7 @@ function enterApp(){
     const now = new Date();
     exportMonthEl.value = `${now.getFullYear()}-${String(now.getMonth()+1).padStart(2,'0')}`;
   }
-  if(isManager(CURRENT_USER.role)){ loadShiftTemplates(); loadIcsSettings(); loadStaffList(); loadResignationRequests(); loadDepartureRecords(); loadPendingAccounts(); loadPayrollEmployeeOptions(); loadTeamAttendance(); loadPendingStaffRequests(); }
+  if(isManager(CURRENT_USER.role)){ loadGradeTable(); document.getElementById('close-month').value = prevMonthStr(); loadShiftTemplates(); loadIcsSettings(); loadStaffList(); loadResignationRequests(); loadDepartureRecords(); loadPendingAccounts(); loadPayrollEmployeeOptions(); loadTeamAttendance(); loadPendingStaffRequests(); }
 }
 
 function renderStoreSelectors(){
@@ -1298,7 +1343,7 @@ function renderStoreSelectors(){
 
 /* ---------- Tabs ---------- */
 function switchTab(name){
-  ['ann','todo','leave','checkin','requests','mail','inv','staff','payroll'].forEach(t=>{
+  ['ann','todo','leave','checkin','requests','mail','inv','staff','payroll','mypay'].forEach(t=>{
     document.getElementById('tab-'+t).classList.toggle('active', t===name);
     document.getElementById('panel-'+t).classList.toggle('active', t===name);
   });
@@ -1477,7 +1522,8 @@ function updateMyTodoEmptyState(){
   const emptyCard = document.getElementById('my-todo-empty-card');
   if(!emptyCard) return;
   const coachCard = document.getElementById('my-coach-card');
-  const allEmpty = checkinCard.style.display === 'none' && annCard.style.display === 'none' && (!mailCard || mailCard.style.display === 'none') && (!coachCard || coachCard.style.display === 'none');
+  const payCard = document.getElementById('my-pay-todo-card');
+  const allEmpty = checkinCard.style.display === 'none' && annCard.style.display === 'none' && (!mailCard || mailCard.style.display === 'none') && (!coachCard || coachCard.style.display === 'none') && (!payCard || payCard.style.display === 'none');
   emptyCard.style.display = allEmpty ? 'block' : 'none';
 }
 
@@ -2242,6 +2288,7 @@ function deleteTyphoonDay(id){
 let prBaseSalary = 0, prTyphoonDeduction = 0, prLeaveDeduction = 0, prLaborIns = 0, prHealthIns = 0;
 let prMonthlyAttendance = [];
 let prCurrentEmployee = null, prCurrentMonth = '';
+let prHourly = 0, prCompPayoutH = 0, prRecordStatus = '';
 const LEAVE_DEDUCT_RATIO = Object.fromEntries(LEAVE_TYPES.map(t=>[t.v, t.deduct]));
 function populateLeaveTypeSelects(){
   document.querySelectorAll('.leave-type-select').forEach(sel=>{
@@ -2396,7 +2443,8 @@ async function calcPayroll(){
     ? lateDays.map(d=> `${d.date}（${d.in.toLocaleTimeString('zh-TW',{hour:'2-digit',minute:'2-digit'})}）`).join('、')
     : '本月無遲到紀錄';
 
-  document.getElementById('pr-hourly-rate').textContent = isPT ? Math.max(emp.hourlyRate||minWage(month).hourly, minWage(month).hourly) : Math.round(prBaseSalary/30/8);
+  prHourly = isPT ? Math.max(emp.hourlyRate||minWage(month).hourly, minWage(month).hourly) : prBaseSalary/30/8;
+  document.getElementById('pr-hourly-rate').textContent = Math.round(prHourly);
   document.getElementById('ot-h1').value = 0; document.getElementById('ot-h2').value = 0; document.getElementById('ot-h3').value = 0; document.getElementById('ot-holiday-days').value = 0;
   document.getElementById('pr-extra-list').innerHTML = '';
   extraItemSeq = 0;
@@ -2411,6 +2459,11 @@ async function calcPayroll(){
     </div>
   `).join('');
 
+  document.getElementById('pr-adjust').value = 0;
+  document.getElementById('pr-bonus-base').value = 0;
+  document.getElementById('pr-gross-profit').value = 0;
+  await payrollPrefill(emp, month);
+  await restorePayrollRecord(uid, month);
   document.getElementById('pr-result').style.display = 'block';
   updatePayrollTotals();
 }
@@ -2462,7 +2515,7 @@ function updatePayrollTotals(){
     ? `毛利達門檻，超過部分 ${(grossProfit-110000).toLocaleString()} 元，每滿5000加發1000`
     : '毛利未達11萬門檻，不發放此項分紅';
 
-  const hourly = prBaseSalary/30/8;
+  const hourly = prHourly || prBaseSalary/30/8;
   const dayRate = prBaseSalary/30;
   const h1 = Number(document.getElementById('ot-h1').value) || 0;
   const h2 = Number(document.getElementById('ot-h2').value) || 0;
@@ -2506,14 +2559,22 @@ function collectPayrollData(){
     extra: collectExtraItems().reduce((sum,it)=> sum + it.amount, 0),
     adjust: Number(document.getElementById('pr-adjust').value) || 0,
     suggestedTotal: Number(document.getElementById('pr-suggested').textContent.replace(/[^0-9-]/g,'')) || 0,
-    monthlyAttendance: prMonthlyAttendance
+    monthlyAttendance: prMonthlyAttendance,
+    compPayoutHours: prCompPayoutH || 0,
+    level: prCurrentEmployee.level || ''
   };
 }
 
-function savePayrollRecord(){
+async function savePayrollRecord(){
+  if(!prCurrentEmployee){ showToast('請先試算'); return; }
+  if(prRecordStatus === 'final'){ showToast('這個月已經結算鎖定，要改請先按「解鎖」'); return; }
   const data = collectPayrollData();
-  db.collection('salary_records').add({ ...data, by: CURRENT_USER.name, createdAt: firebase.firestore.FieldValue.serverTimestamp() })
-    .then(()=>showToast("已儲存這筆薪資試算紀錄"));
+  try{
+    await db.collection('salary_records').doc(`${data.uid}_${data.month}`).set({ ...data, status:'draft', by: CURRENT_USER.name, updatedAt: firebase.firestore.FieldValue.serverTimestamp() }, { merge: true });
+    prRecordStatus = 'draft'; renderPayrollStatus({ status:'draft' });
+    showToast('已儲存草稿（員工還看不到）');
+    if(document.getElementById('close-list').innerHTML) loadMonthClose(true);
+  }catch(e){ showToast('儲存失敗：' + e.message); }
 }
 
 function printPayslip(){
@@ -3185,7 +3246,7 @@ let myUnreadMailCount = 0;
 let myMissingDaysCount = 0;
 let myUnconfirmedAnnCount = 0;
 function refreshTodoTabBadge(){
-  updateTabBadge('tab-todo', myMissingDaysCount + myUnconfirmedAnnCount + myUnreadMailCount + (typeof myUnreadCoachCount === 'number' ? myUnreadCoachCount : 0));
+  updateTabBadge('tab-todo', myMissingDaysCount + myUnconfirmedAnnCount + myUnreadMailCount + (typeof myUnreadCoachCount === 'number' ? myUnreadCoachCount : 0) + (typeof myUnreadPayCount === 'number' ? myUnreadPayCount : 0));
 }
 // 只讀「跟我有關」的信：員工只查自己寄的＋寄給自己的（資料庫規則也這樣擋），主管才讀全部
 function loadInternalMails(){
@@ -3516,7 +3577,8 @@ async function buildEmployeeCard(doc){
   const d = doc.data();
   const status = d.status || '在職';
   const roleSelHtml = ROLE_OPTIONS.map(r=>`<option value="${r.v}" ${r.v===d.role?'selected':''}>${r.l}</option>`).join('');
-  const levelSelHtml = LEVEL_OPTIONS.map(l=>`<option ${l===d.level?'selected':''}>${l}</option>`).join('');
+  const levelSelHtml = '<option value="">（未設定）</option>' + LEVEL_OPTIONS.map(l=>`<option ${l===d.level?'selected':''}>${l}</option>`).join('');
+  await gradeTableReady;
   const leaveMode = d.leaveMode || 'auto';
   const mw = minWage();
   const baseSalary = d.baseSalary || mw.monthly;
@@ -3579,7 +3641,9 @@ async function buildEmployeeCard(doc){
     <div class="field" style="margin-bottom:6px;"><label>到職日</label>
       <div class="rowline">${yearMonthDaySelects('hire', uid, d.hireDate)}</div>
     </div>
-    <div class="field" style="margin-bottom:6px;"><label>等級</label><select id="level-${uid}">${levelSelHtml}</select></div>
+    <div class="field" style="margin-bottom:6px;"><label>等級（職級表有設薪資的話，會自動帶出基本工資）</label><select id="level-${uid}" data-prev="${escapeHtml(d.level||'')}" onchange="applyGradePay('${uid}')">${levelSelHtml}</select></div>
+    ${Array.isArray(d.levelHistory) && d.levelHistory.length ? `<div class="item-meta">升等紀錄：${d.levelHistory.slice(-5).map(h=>`${escapeHtml(h.date)} ${escapeHtml(h.from||'未設定')} → ${escapeHtml(h.to||'未設定')}`).join('；')}</div>` : ''}
+    <div class="field" style="margin-bottom:6px;"><label>證照／技術認證（一行一項，例如「Apple 原廠維修認證 2026/10」）</label><textarea id="certs-${uid}" rows="2">${escapeHtml(d.certs||'')}</textarea></div>
     <div class="item-meta">年資：${tenureStr}</div>
 
     <div class="field" style="margin-top:8px;margin-bottom:6px;"><label>雇用身分</label>
@@ -3592,7 +3656,9 @@ async function buildEmployeeCard(doc){
       <div style="display:flex;flex-wrap:wrap;gap:10px;font-size:14px;">${['日','一','二','三','四','五','六'].map((n,i)=>`<label style="display:flex;align-items:center;gap:3px;font-family:inherit;"><input type="checkbox" id="woff-${i}-${uid}" style="width:auto;" ${(d.weeklyOff||[]).includes(i)?'checked':''}>週${n}</label>`).join('')}</div>
     </div>
     <div id="fulltime-fields-${uid}" style="display:${employType==='parttime'?'none':'block'};">
+      <div class="field" style="margin-bottom:6px;"><label>個人加減（元，加在職級薪資上，可為負數）</label><input type="number" id="payadjust-${uid}" value="${Number(d.payAdjust)||0}" oninput="applyGradePay('${uid}')"></div>
       <div class="field" style="margin-bottom:6px;"><label>基本工資（元，未填預設最低工資 ${mw.monthly.toLocaleString()}）</label><input type="number" id="basesalary-${uid}" value="${baseSalary}"></div>
+      <div class="item-meta" id="gradepay-${uid}">${gradePayNote(d.level, Number(d.payAdjust)||0)}</div>
       ${baseSalary < minWage('2027-01').monthly ? `<div class="item-meta" style="color:var(--bad);">⚠ 2027/1/1 起最低工資 30,900，這位底薪 ${baseSalary.toLocaleString()} 要調整</div>` : ''}
     </div>
     <div id="parttime-fields-${uid}" style="display:${employType==='parttime'?'block':'none'};">
@@ -3661,6 +3727,7 @@ function toggleEmployTypeFields(uid){
 }
 
 function saveEmployeeProfile(uid){
+  const levelEl = document.getElementById(`level-${uid}`);
   const data = {
     phone: document.getElementById(`phone-${uid}`).value.trim(),
     education: document.getElementById(`edu-${uid}`).value.trim(),
@@ -3675,8 +3742,14 @@ function saveEmployeeProfile(uid){
     weeklyOff: [0,1,2,3,4,5,6].filter(i => document.getElementById(`woff-${i}-${uid}`)?.checked),
     leaveMode: document.getElementById(`leavemode-${uid}`).value,
     customAnnualLeaveDays: Number(document.getElementById(`customdays-${uid}`).value) || 0,
-    carryoverDays: Number(document.getElementById(`carryover-${uid}`).value) || 0
+    carryoverDays: Number(document.getElementById(`carryover-${uid}`).value) || 0,
+    payAdjust: Number(document.getElementById(`payadjust-${uid}`).value) || 0,
+    certs: document.getElementById(`certs-${uid}`).value.trim().slice(0,1000)
   };
+  const prevLevel = levelEl.dataset.prev || '';
+  if(data.level !== prevLevel){
+    data.levelHistory = firebase.firestore.FieldValue.arrayUnion({ from: prevLevel, to: data.level, date: ymd(new Date()), by: CURRENT_USER.name });
+  }
   db.collection('employees').doc(uid).update(data).then(()=>showToast("已儲存基本資料"));
 }
 
@@ -3760,13 +3833,13 @@ function leaveBalances(hireDate, leaves, compEntries, todayStr){
   const pendingH = sum(leaves.filter(l => inY(l) && l.status === 'pending'));
   return { annual, comp: { year, earnedH, usedH, pendingH, leftH: earnedH - usedH } };
 }
-async function fetchBalance(uid, hireDate){
+async function fetchBalance(uid, hireDate, todayStr){
   const [ls, cs] = await Promise.all([
     db.collection('leave_requests').where('uid','==',uid).get(),
     db.collection('comp_leave').where('uid','==',uid).get()
   ]);
   const comp = cs.docs.map(d=>({ id: d.id, ...d.data() }));
-  return { ...leaveBalances(hireDate, ls.docs.map(d=>d.data()), comp), compEntries: comp };
+  return { ...leaveBalances(hireDate, ls.docs.map(d=>d.data()), comp, todayStr), compEntries: comp };
 }
 
 async function loadMyBalance(){
@@ -4218,6 +4291,307 @@ let myUnreadCoachCount = 0;
 async function ackCoachRecord(id){
   try{ await db.collection('coaching_records').doc(id).update({ staffReadAt: firebase.firestore.FieldValue.serverTimestamp() }); showToast('已記錄已讀'); }
   catch(err){ showToast('失敗：' + err.message); }
+}
+
+/* =========================================================
+   第 3 階段（2026-12）：職級表、每月結算（4 步驟）、員工看自己的薪資單
+   ========================================================= */
+function prevMonthStr(){ const n = new Date(); const d = new Date(n.getFullYear(), n.getMonth()-1, 1); return `${d.getFullYear()}-${String(d.getMonth()+1).padStart(2,'0')}`; }
+function monthRange(month){
+  const [y,m] = month.split('-').map(Number);
+  const days = new Date(y, m, 0).getDate();
+  return { start: `${month}-01`, end: `${month}-${String(days).padStart(2,'0')}`, days, y, m };
+}
+
+/* ---------- 職級表（private_settings/grade_table，只有主管讀寫） ---------- */
+let gradeTable = {};
+let gradeTableReady = Promise.resolve();
+function gradeTotal(level){
+  const g = gradeTable[level];
+  if(!g) return 0;
+  return (Number(g.base)||0) + (Number(g.allowance)||0) + (Number(g.tech)||0);
+}
+function gradePayNote(level, adjust){
+  const t = gradeTotal(level);
+  if(!level) return '還沒設等級';
+  if(!t) return `「${escapeHtml(level)}」在職級表還沒設薪資，基本工資照手填的算`;
+  const g = gradeTable[level];
+  return `職級薪資：底薪 ${(+g.base||0).toLocaleString()}＋加給 ${(+g.allowance||0).toLocaleString()}＋技術 ${(+g.tech||0).toLocaleString()}${adjust ? `＋個人 ${adjust.toLocaleString()}` : ''}＝<b>${(t+adjust).toLocaleString()}</b>${g.rule ? `　升等條件：${escapeHtml(g.rule)}` : ''}`;
+}
+function applyGradePay(uid){
+  const level = document.getElementById(`level-${uid}`).value;
+  const adjust = Number(document.getElementById(`payadjust-${uid}`).value) || 0;
+  const t = gradeTotal(level);
+  if(t) document.getElementById(`basesalary-${uid}`).value = t + adjust;
+  document.getElementById(`gradepay-${uid}`).innerHTML = gradePayNote(level, adjust);
+}
+function loadGradeTable(){
+  gradeTableReady = db.collection('private_settings').doc('grade_table').get()
+    .then(doc=>{ gradeTable = (doc.exists && doc.data().levels) || {}; })
+    .catch(()=>{ gradeTable = {}; })
+    .then(renderGradeTable);
+  return gradeTableReady;
+}
+function renderGradeTable(){
+  const box = document.getElementById('grade-table');
+  if(!box) return;
+  const min27 = minWage('2027-01').monthly;
+  box.innerHTML = `<table class="shift-table"><tr><th>等級</th><th>底薪</th><th>職務加給</th><th>技術津貼</th><th>合計</th><th>升等條件</th></tr>` +
+    LEVEL_OPTIONS.map((l,i)=>{
+      const g = gradeTable[l] || {};
+      const t = gradeTotal(l);
+      return `<tr><td class="name">${l}</td>
+        <td><input class="grade-in" type="number" id="gr-b-${i}" value="${g.base||''}" oninput="gradeRowTotal(${i})"></td>
+        <td><input class="grade-in" type="number" id="gr-a-${i}" value="${g.allowance||''}" oninput="gradeRowTotal(${i})"></td>
+        <td><input class="grade-in" type="number" id="gr-t-${i}" value="${g.tech||''}" oninput="gradeRowTotal(${i})"></td>
+        <td id="gr-sum-${i}" style="${t && t < min27 ? 'color:var(--bad);font-weight:700;' : ''}">${t ? t.toLocaleString() : ''}</td>
+        <td><input class="grade-in" style="width:150px;" id="gr-r-${i}" value="${escapeHtml(g.rule||'')}" placeholder="例：年資滿1年＋通過螢幕考核"></td></tr>`;
+    }).join('') + '</table>' +
+    `<p class="item-meta">合計是紅字＝低於 2027 年最低工資 ${min27.toLocaleString()}。底薪留空的等級不會自動帶薪資。</p>`;
+}
+function gradeRowTotal(i){
+  const v = id => Number(document.getElementById(id).value) || 0;
+  const t = v(`gr-b-${i}`) + v(`gr-a-${i}`) + v(`gr-t-${i}`);
+  const el = document.getElementById(`gr-sum-${i}`);
+  el.textContent = t ? t.toLocaleString() : '';
+  el.style.color = t && t < minWage('2027-01').monthly ? 'var(--bad)' : '';
+}
+async function saveGradeTable(){
+  const levels = {};
+  LEVEL_OPTIONS.forEach((l,i)=>{
+    const v = id => Number(document.getElementById(id).value) || 0;
+    const rule = document.getElementById(`gr-r-${i}`).value.trim().slice(0,100);
+    const row = { base: v(`gr-b-${i}`), allowance: v(`gr-a-${i}`), tech: v(`gr-t-${i}`), rule };
+    if(row.base || row.allowance || row.tech || rule) levels[l] = row;
+  });
+  try{
+    await db.collection('private_settings').doc('grade_table').set({ levels, by: CURRENT_USER.name, updatedAt: firebase.firestore.FieldValue.serverTimestamp() });
+    gradeTable = levels;
+    showToast('已儲存職級表；員工資料改等級時會自動帶出薪資');
+    loadStaffList();
+  }catch(e){ showToast('儲存失敗：' + e.message); }
+}
+
+/* ---------- 試算時自動帶入：核准的加班（領加班費）、12 月到期補休折現 ---------- */
+async function payrollPrefill(emp, month){
+  prCompPayoutH = 0;
+  const notes = [];
+  try{
+    const snap = await db.collection('staff_requests').where('uid','==',emp.id).where('category','==','加班').get();
+    let h1 = 0, h2 = 0;
+    snap.forEach(doc=>{
+      const r = doc.data();
+      if(r.status !== 'approved' || r.otChoice !== 'pay' || !String(r.otDate||'').startsWith(month)) return;
+      const h = Number(r.otHours) || 0;
+      h1 += Math.min(h, 2); h2 += Math.max(h - 2, 0);
+      notes.push(`${r.otDate.slice(5)} ${h}h`);
+    });
+    if(h1 || h2){
+      document.getElementById('ot-h1').value = h1;
+      document.getElementById('ot-h2').value = h2;
+    }
+  }catch(e){}
+  if(month.endsWith('-12')){
+    try{
+      const b = await fetchBalance(emp.id, emp.hireDate, `${month.slice(0,4)}-12-31`);
+      const left = Math.max(0, Math.round(b.comp.leftH * 2) / 2);
+      if(left > 0){
+        prCompPayoutH = left;
+        addExtraItemRow(`到期補休折現 ${left} 小時`, Math.round(left * prHourly * 1.34));
+        notes.push(`補休 ${left} 小時到期，已加在「其他加項」（按 1.34 倍算，可改）`);
+      }
+    }catch(e){}
+  }
+  window.__prPrefillNote = notes.length ? '已自動帶入：' + notes.join('、') : '';
+}
+// 讀這個月已存的草稿／結算，把手動輸入的欄位還原
+async function restorePayrollRecord(uid, month){
+  let rec = null;
+  try{ const doc = await db.collection('salary_records').doc(`${uid}_${month}`).get(); if(doc.exists) rec = doc.data(); }catch(e){}
+  prRecordStatus = rec ? (rec.status || 'draft') : '';
+  if(rec){
+    const set = (id, v) => { const el = document.getElementById(id); if(el && v !== undefined) el.value = v; };
+    KPI_ITEMS.forEach(k=> set('score-'+k.key, (rec.scores||{})[k.key]));
+    set('pr-bonus-base', rec.bonusBase); set('pr-gross-profit', rec.grossProfit); set('pr-adjust', rec.adjust);
+    const oh = rec.overtimeHours || {};
+    set('ot-h1', oh.h1); set('ot-h2', oh.h2); set('ot-h3', oh.h3); set('ot-holiday-days', oh.holidayDays);
+    if(Array.isArray(rec.extraItems)){
+      document.getElementById('pr-extra-list').innerHTML = ''; extraItemSeq = 0;
+      rec.extraItems.forEach(it=> addExtraItemRow(it.label, it.amount));
+      if(!rec.extraItems.length) addExtraItemRow();
+    }
+    prCompPayoutH = rec.compPayoutHours || 0;
+    if(rec.status === 'final' && typeof rec.suggestedTotal === 'number'){
+      // 已結算：底薪等用當時存的數字，避免之後改資料讓結算單變了
+      prBaseSalary = rec.baseSalary; prTyphoonDeduction = rec.typhoonDeduction; prLeaveDeduction = rec.leaveDeduction;
+      prLaborIns = rec.laborInsurance; prHealthIns = rec.healthInsurance;
+    }
+  }
+  renderPayrollStatus(rec);
+}
+function renderPayrollStatus(rec){
+  const el = document.getElementById('pr-status');
+  const final = rec && rec.status === 'final';
+  const note = window.__prPrefillNote ? `<div>${escapeHtml(window.__prPrefillNote)}</div>` : '';
+  el.innerHTML = note + (final
+    ? `<div style="color:var(--good);font-weight:700;">🔒 已結算${rec.finalizedBy ? '（' + escapeHtml(rec.finalizedBy) + '）' : ''}，員工看得到這張薪資單。要改請先解鎖。</div>`
+    : rec ? '<div>📝 草稿（員工還看不到）</div>' : '<div>還沒存過</div>');
+  document.getElementById('pr-save-btn').style.display = final ? 'none' : 'block';
+  document.getElementById('pr-final-btn').style.display = final ? 'none' : 'block';
+  document.getElementById('pr-unlock-btn').style.display = final ? 'block' : 'none';
+}
+async function finalizePayroll(){
+  if(!prCurrentEmployee){ showToast('請先試算'); return; }
+  const data = collectPayrollData();
+  if(!(await askSafe(`確定結算 ${data.name} ${data.month} 的薪資？\n\n實發 ${data.suggestedTotal.toLocaleString()} 元。結算後會鎖住，員工會在「我的薪資單」看到。`))) return;
+  const batch = db.batch();
+  batch.set(db.collection('salary_records').doc(`${data.uid}_${data.month}`), { ...data, status:'final', by: CURRENT_USER.name,
+    finalizedBy: CURRENT_USER.name, finalizedAt: firebase.firestore.FieldValue.serverTimestamp(), updatedAt: firebase.firestore.FieldValue.serverTimestamp() }, { merge: true });
+  if(data.compPayoutHours > 0){
+    const y = data.month.slice(0,4);
+    batch.set(db.collection('comp_leave').doc(`payout_${data.uid}_${y}`), { uid: data.uid, name: data.name, store: data.store, hours: -data.compPayoutHours,
+      date: `${y}-12-31`, reason: `${y} 年未休補休 ${data.compPayoutHours} 小時折現（${data.month} 薪資）`, source: 'payout', by: CURRENT_USER.name, createdAt: firebase.firestore.FieldValue.serverTimestamp() });
+  }
+  try{
+    await batch.commit();
+    prRecordStatus = 'final'; renderPayrollStatus({ status:'final', finalizedBy: CURRENT_USER.name });
+    showToast(`已結算，${data.name} 看得到薪資單了`);
+    if(document.getElementById('close-list').innerHTML) loadMonthClose(true);
+  }catch(e){ showToast('結算失敗：' + e.message); }
+}
+async function unlockPayroll(){
+  if(!prCurrentEmployee) return;
+  if(!(await askSafe(`解鎖 ${prCurrentEmployee.name} ${prCurrentMonth} 的薪資？\n\n解鎖後員工暫時看不到這張薪資單，改好要再按一次「結算」。會留下誰解鎖的紀錄。`))) return;
+  try{
+    await db.collection('salary_records').doc(`${prCurrentEmployee.id}_${prCurrentMonth}`).update({ status:'draft',
+      unlockLog: firebase.firestore.FieldValue.arrayUnion({ by: CURRENT_USER.name, at: new Date().toISOString() }) });
+    showToast('已解鎖，重新試算中…');
+    calcPayroll();
+  }catch(e){ showToast('解鎖失敗：' + e.message); }
+}
+
+/* ---------- 每月結算：① 待處理事項檢查＋每個人的進度 ---------- */
+async function loadMonthClose(quiet){
+  const month = document.getElementById('close-month').value;
+  const issuesBox = document.getElementById('close-issues'), listBox = document.getElementById('close-list');
+  if(!month){ showToast('請選月份'); return; }
+  if(!quiet) issuesBox.innerHTML = '<div class="empty">檢查中…</div>';
+  const r = monthRange(month);
+  const todayStr = ymd(new Date());
+  const until = r.end < todayStr ? r.end : addDaysStr(todayStr, -1);   // 本月只檢查到昨天
+  const emps = employeesCache.filter(e => (e.status||'在職') === '在職' && (viewStore === '全部' || e.store === viewStore));
+  const inStore = x => viewStore === '全部' || x.store === viewStore;
+  try{
+    const [pl, pr, al, att, sh, sal] = await Promise.all([
+      db.collection('leave_requests').where('status','==','pending').get(),
+      db.collection('staff_requests').where('status','==','pending').get(),
+      db.collection('leave_requests').where('end','>=',r.start).get(),
+      db.collection('attendance').where('createdAt','>=', new Date(`${r.start}T00:00:00`)).where('createdAt','<=', new Date(`${r.end}T23:59:59`)).get(),
+      db.collection('shifts').where('date','>=',r.start).where('date','<=',r.end).get(),
+      db.collection('salary_records').where('month','==',month).get()
+    ]);
+    const pendLeaves = pl.docs.map(d=>d.data()).filter(l => inStore(l) && l.start <= r.end && l.end >= r.start);
+    const pendReqs = pr.docs.map(d=>d.data()).filter(inStore);
+    const approved = al.docs.map(d=>d.data()).filter(l => l.status === 'approved' && l.start <= r.end);
+    const punches = att.docs.map(d=>d.data()).filter(a => a.createdAt);
+    const shifts = sh.docs.map(d=>d.data());
+    const status = {};
+    sal.forEach(doc=>{ if(doc.id === `${doc.data().uid}_${month}`) status[doc.data().uid] = doc.data(); });
+    const issues = [];
+    if(pendLeaves.length) issues.push(`🗓 待審假單 ${pendLeaves.length} 張：${pendLeaves.slice(0,6).map(l=>`${escapeHtml(l.name)} ${escapeHtml(l.type)} ${l.start.slice(5)}`).join('、')}（到「假表」審核）`);
+    if(pendReqs.length) issues.push(`📋 待審申請 ${pendReqs.length} 件：${pendReqs.slice(0,6).map(q=>`${escapeHtml(q.name)} ${escapeHtml(q.category)}`).join('、')}（到「申請專區」處理）`);
+    const missingRows = [], abnormalRows = [];
+    emps.forEach(e=>{
+      const mine = punches.filter(a => a.uid === e.id).map(a => ({ type: a.type, d: ymd(a.createdAt.toDate()), abnormal: a.abnormal }));
+      const pt = (e.employType||'fulltime') === 'parttime';
+      const days = [];
+      if(pt){ shifts.filter(s => s.uid === e.id && s.date <= until).forEach(s => days.push(s.date)); }
+      else {
+        for(let d = 1; d <= r.days; d++){
+          const ds = `${month}-${String(d).padStart(2,'0')}`;
+          if(ds > until) break;
+          if(e.hireDate && ds < e.hireDate) continue;
+          if((e.weeklyOff||[]).includes(new Date(r.y, r.m-1, d).getDay())) continue;
+          days.push(ds);
+        }
+      }
+      const miss = days.filter(ds =>
+        !(mine.some(a => a.d === ds && a.type === 'in') && mine.some(a => a.d === ds && a.type === 'out'))
+        && !typhoonCache.some(t => t.date === ds && t.store === e.store)
+        && !approved.some(l => l.uid === e.id && l.start <= ds && ds <= l.end));
+      if(miss.length) missingRows.push(`${escapeHtml(e.name)} ${miss.length} 天（${miss.slice(0,5).map(x=>x.slice(5)).join('、')}${miss.length>5?'…':''}）`);
+      const ab = mine.filter(a => a.abnormal).length;
+      if(ab) abnormalRows.push(`${escapeHtml(e.name)} ${ab} 次`);
+    });
+    if(missingRows.length) issues.push(`⏰ 缺卡（沒打卡也沒請假）：${missingRows.join('；')}。請補打卡，或在假表補排假`);
+    issuesBox.innerHTML = `<div class="item-meta" style="font-weight:700;color:var(--ink);margin-top:8px;">① 資料確認</div>` +
+      (issues.length ? issues.map(t=>`<div class="item-meta" style="color:var(--warn);margin-top:4px;">${t}</div>`).join('') : '<div class="item-meta" style="color:var(--good);">✅ 這個月的假單、申請、打卡都清好了</div>') +
+      (abnormalRows.length ? `<div class="item-meta" style="margin-top:4px;">⚠ 異常打卡（參考）：${abnormalRows.join('、')}</div>` : '');
+    window.__closeIssueCount = issues.length;
+    listBox.innerHTML = `<div class="item-meta" style="font-weight:700;color:var(--ink);margin-top:12px;">② 試算 → ③ 檢查 → ④ 結算</div>` +
+      `<table class="shift-table" style="margin-top:6px;"><tr><th>員工</th><th>狀態</th><th>實發</th><th></th></tr>` +
+      emps.map(e=>{
+        const rec = status[e.id];
+        const st = !rec ? '<span class="badge pending">還沒試算</span>' : rec.status === 'final' ? '<span class="badge approved">已結算</span>' : '<span class="badge read">草稿</span>';
+        return `<tr><td class="name">${escapeHtml(e.name)}${(e.employType||'fulltime')==='parttime'?' <span class="item-meta">PT</span>':''}</td><td>${st}</td><td>${rec && typeof rec.suggestedTotal === 'number' ? rec.suggestedTotal.toLocaleString() : ''}</td>
+          <td><button class="btn-ghost btn-sm" onclick="openPayrollFor('${e.id}','${month}')">${rec && rec.status === 'final' ? '查看' : '試算'}</button></td></tr>`;
+      }).join('') + '</table>';
+  }catch(e){
+    issuesBox.innerHTML = '<div class="empty">讀取失敗：' + escapeHtml(e.message) + '</div>';
+  }
+}
+function openPayrollFor(uid, month){
+  document.getElementById('pr-employee').value = uid;
+  document.getElementById('pr-month').value = month;
+  calcPayroll().then(()=> document.getElementById('pr-result').scrollIntoView({ behavior:'smooth', block:'start' }));
+}
+
+/* ---------- 員工：我的薪資單（只讀得到自己的、已結算的） ---------- */
+let myPayslips = [], myUnreadPayCount = 0;
+function loadMyPayslips(){
+  db.collection('salary_records').where('uid','==',CURRENT_USER.uid).where('status','==','final').onSnapshot(snap=>{
+    myPayslips = snap.docs.map(d=>({ id: d.id, ...d.data() })).sort((a,b)=> String(b.month).localeCompare(String(a.month)));
+    const list = document.getElementById('mypay-list');
+    list.innerHTML = myPayslips.length ? myPayslips.map(p=>`<div class="item" onclick="openMyPayslip('${p.id}')">
+        <div class="item-head"><strong>${escapeHtml(p.month)} 薪資單</strong>${p.staffReadAt ? '<span class="badge read">已看</span>' : '<span class="badge unread">新的</span>'}</div>
+        <div class="item-meta">實發 ${Number(p.suggestedTotal||0).toLocaleString()} 元</div></div>`).join('')
+      : '<div class="empty">還沒有結算好的薪資單</div>';
+    const unread = myPayslips.filter(p => !p.staffReadAt);
+    myUnreadPayCount = unread.length;
+    const card = document.getElementById('my-pay-todo-card');
+    card.style.display = unread.length ? 'block' : 'none';
+    document.getElementById('my-pay-todo-list').innerHTML = unread.map(p=>`<div class="item" onclick="switchTab('mypay');openMyPayslip('${p.id}')"><div class="item-head"><strong>${escapeHtml(p.month)} 薪資單</strong><span class="badge unread">新的</span></div></div>`).join('');
+    updateTabBadge('tab-mypay', unread.length);
+    refreshTodoTabBadge(); updateMyTodoEmptyState();
+  }, ()=>{ document.getElementById('mypay-list').innerHTML = '<div class="empty">讀取失敗</div>'; });
+}
+function payslipTableHtml(d){
+  const n = v => Number(v||0).toLocaleString();
+  const oh = d.overtimeHours || {};
+  const rows = [
+    [d.isPT ? '本月工資（時薪制）' : '底薪', n(d.baseSalary)],
+    ['颱風／店休扣款', '-' + n(d.typhoonDeduction)],
+    ['事假／病假扣款', '-' + n(d.leaveDeduction)],
+    ['勞保自付額', '-' + n(d.laborInsurance)],
+    ['健保自付額', '-' + n(d.healthInsurance)],
+    [`加班費（1.34倍 ${oh.h1||0}h／1.67倍 ${oh.h2||0}h／休息日 ${oh.h3||0}h／例假國定 ${oh.holidayDays||0}天）`, '+' + n(d.overtimePay)],
+    [`績效獎金（${d.totalScore||0} 分）`, '+' + n(d.bonusAmount)],
+    ['業績分紅', '+' + n(d.profitBonus)],
+    ...((d.extraItems||[]).map(it => [escapeHtml(it.label||'其他加項'), '+' + n(it.amount)])),
+    ['其他調整', n(d.adjust)]
+  ];
+  return `<table class="slip">${rows.map(r=>`<tr><td>${r[0]}</td><td>${r[1]}</td></tr>`).join('')}<tr class="total"><td>實發金額</td><td>${n(d.suggestedTotal)} 元</td></tr></table>
+    <p class="item-meta" style="margin-top:8px;">勞健保依底薪估算，正式金額以勞保局／健保署為準。結算人：${escapeHtml(d.finalizedBy||d.by||'')}</p>`;
+}
+async function openMyPayslip(id){
+  const p = myPayslips.find(x=>x.id===id);
+  if(!p) return;
+  document.getElementById('payslip-title').textContent = `${p.month} 薪資單 · ${p.name}`;
+  document.getElementById('payslip-body').innerHTML = payslipTableHtml(p);
+  document.getElementById('modal-payslip').classList.add('active');
+  if(!p.staffReadAt){
+    try{ await db.collection('salary_records').doc(id).update({ staffReadAt: firebase.firestore.FieldValue.serverTimestamp() }); }catch(e){}
+  }
 }
 
 /* ---------- 共用工具 ---------- */
