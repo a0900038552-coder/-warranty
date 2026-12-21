@@ -11,8 +11,7 @@ service cloud.firestore {
           'i0935349954@gmail.com',
           'i0935349455@gmail.com',
           'soso770724@gmail.com',           // 德賢店員工
-          'linebot@gmfix.com.tw',           // LINE 機器人（Apps Script，指令碼屬性 BOT_EMAIL）—— 不能拿掉，否則 LINE 登錄保固、預約、報價機器人都會失效
-          'linebot@grandmasterfix.com.tw'   // 舊的機器人帳號（網域不是自己的）：GAS 換成上面那個、確認正常後就拿掉
+          'linebot@gmfix.com.tw'            // LINE 機器人（Apps Script，指令碼屬性 BOT_EMAIL）—— 不能拿掉，否則 LINE 登錄保固、預約、報價機器人都會失效
         ];
     }
     match /{document=**} {
