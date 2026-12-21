@@ -455,7 +455,32 @@
             <option value="自願離職">自願離職</option>
           </select>
         </div>
-        <div class="field" id="req-resign-date-field" style="display:none;"><label>預計離職日期時間</label><input type="datetime-local" id="req-resign-date"></div>
+        <div id="req-resign-date-field" style="display:none;">
+          <div class="ann-urgent-box" style="background:#fdecea;border:1px solid #f5c2bd;border-radius:10px;padding:10px 12px;margin-bottom:10px;font-size:13px;line-height:1.6;">
+            <strong style="color:var(--bad);">⚠️ 這是正式的離職申請</strong><br>
+            送出後<strong>不能撤回</strong>。區經理核准後，你的帳號會停用、<strong>無法恢復</strong>。如果只是想請假或有問題想反映，請改用「請假」或「內部信件」。
+          </div>
+          <div class="field"><label>最後上班日（預計離職日期時間）＊必填</label><input type="datetime-local" id="req-resign-date"></div>
+          <p class="hint" style="margin-top:0;">以下都是選填，可以空白，主管會再跟你確認。</p>
+          <div class="field"><label>離職原因</label>
+            <select id="rs-reason"><option value="">（不填）</option><option>個人生涯規劃</option><option>家庭因素</option><option>健康因素</option><option>進修／升學</option><option>薪資福利</option><option>工作內容／工作量</option><option>工作時間</option><option>工作環境／同事相處</option><option>搬家／通勤</option><option>其他</option></select>
+          </div>
+          <div class="field"><label>原因說明</label><textarea id="rs-detail" rows="2" maxlength="1000" placeholder="想多說一點可以寫在這裡"></textarea></div>
+          <div class="field"><label>手上工作交接（還沒完成的維修、訂單、客人聯絡等）</label><textarea id="rs-handover" rows="2" maxlength="1000"></textarea></div>
+          <div class="field"><label>要歸還的公司物品</label>
+            <div style="display:flex;flex-wrap:wrap;gap:10px;font-size:14px;"><label style="display:flex;align-items:center;gap:3px;"><input type="checkbox" class="rs-item" value="鑰匙" style="width:auto;">鑰匙</label><label style="display:flex;align-items:center;gap:3px;"><input type="checkbox" class="rs-item" value="制服" style="width:auto;">制服</label><label style="display:flex;align-items:center;gap:3px;"><input type="checkbox" class="rs-item" value="工具" style="width:auto;">工具</label><label style="display:flex;align-items:center;gap:3px;"><input type="checkbox" class="rs-item" value="門禁卡" style="width:auto;">門禁卡</label><label style="display:flex;align-items:center;gap:3px;"><input type="checkbox" class="rs-item" value="公務手機" style="width:auto;">公務手機</label></div>
+            <input id="rs-items-other" maxlength="200" placeholder="其他物品（選填）" style="margin-top:6px;">
+          </div>
+          <div class="rowline">
+            <div class="field"><label>離職後聯絡電話</label><input id="rs-phone" maxlength="30" inputmode="tel"></div>
+            <div class="field"><label>離職後 Email</label><input id="rs-email" maxlength="100" inputmode="email"></div>
+          </div>
+          <p class="hint" style="margin-top:0;">留聯絡方式，之後寄離職證明、扣繳憑單比較方便。</p>
+          <div class="field"><label>需要的文件</label>
+            <div style="display:flex;flex-wrap:wrap;gap:10px;font-size:14px;"><label style="display:flex;align-items:center;gap:3px;"><input type="checkbox" class="rs-doc" value="離職證明（服務證明書）" style="width:auto;">離職證明</label><label style="display:flex;align-items:center;gap:3px;"><input type="checkbox" class="rs-doc" value="非自願離職證明" style="width:auto;">非自願離職證明</label></div>
+          </div>
+          <div class="field"><label>對公司的建議</label><textarea id="rs-suggest" rows="2" maxlength="1000"></textarea></div>
+        </div>
         <div id="req-ot-fields" style="display:none;">
           <div class="rowline">
             <div class="field"><label>加班日期</label><input type="date" id="req-ot-date"></div>
@@ -466,7 +491,7 @@
           </div>
           <p class="hint" style="margin-top:0;">補休當年 12/31 前沒休完，會折成加班費發給你。</p>
         </div>
-        <div class="field"><label>說明</label><textarea id="req-details" rows="2" placeholder="例：補打卡請寫明日期與上/下班；薪資條請寫明月份"></textarea></div>
+        <div class="field" id="req-details-field"><label>說明</label><textarea id="req-details" rows="2" placeholder="例：補打卡請寫明日期與上/下班；薪資條請寫明月份"></textarea></div>
         <button class="btn-primary btn-block" onclick="submitStaffRequest()">送出申請</button>
       </div>
 
@@ -571,9 +596,10 @@
         <h3>員工列表 · <span id="staff-store-label"></span></h3>
         <div class="field"><label>狀態篩選</label>
           <select id="staff-status-filter" onchange="loadStaffList()">
-            <option value="全部">全部</option>
             <option value="在職">在職中</option>
-            <option value="離職">離職</option>
+            <option value="待審核">待審核</option>
+            <option value="離職">離職（已封存，只能下載 PDF）</option>
+            <option value="全部">全部</option>
           </select>
         </div>
         <div id="staff-list"><div class="empty">載入中…</div></div>
@@ -761,9 +787,14 @@
 <div class="modal-bg" id="modal-resign-confirm">
   <div class="modal">
     <button class="modal-close" onclick="closeModal('modal-resign-confirm')">&times;</button>
-    <h3>確認提出自願離職申請</h3>
-    <p style="font-size:13px;color:var(--ink-soft);">送出後將由店長/區經理審核，請確認離職日期時間無誤。</p>
-    <div class="item-meta" id="resign-confirm-date"></div>
+    <h3>⚠️ 最後確認：送出離職申請</h3>
+    <div style="background:#fdecea;border:1px solid #f5c2bd;border-radius:10px;padding:10px 12px;font-size:14px;line-height:1.7;">
+      ・送出後<strong>不能撤回、不能修改</strong><br>
+      ・區經理核准後，帳號<strong>立刻停用、無法恢復在職</strong><br>
+      ・如果是按錯，請按右上角 × 關掉
+    </div>
+    <div class="item-meta" id="resign-confirm-date" style="margin-top:10px;font-weight:700;"></div>
+    <label style="display:flex;gap:8px;align-items:flex-start;font-size:14px;margin-top:12px;"><input type="checkbox" id="resign-confirm-check" style="width:auto;margin-top:3px;" onchange="updateResignConfirmBtn()"> 我確定要離職，也了解送出後不能恢復</label>
     <button class="btn-bad btn-block" id="resign-confirm-btn" style="margin-top:14px;" disabled onclick="finalizeResignRequest()">確定送出（5）</button>
   </div>
 </div>
@@ -2134,12 +2165,16 @@ function settleTransfer(id){
 }
 
 
-async function requestResignation(){
-  if(!(await askSafe('確定要提出離職申請嗎？送出後將由店長/區經理審核。'))) return;
-  db.collection('resignation_requests').add({
-    uid: CURRENT_USER.uid, name: CURRENT_USER.name, store: CURRENT_USER.store,
-    status: 'pending', createdAt: firebase.firestore.FieldValue.serverTimestamp()
-  }).then(()=>showToast("離職申請已送出")).catch(e=>showToast("送出失敗："+e.message));
+/* ---------- 離職：員工填離職申請表 → 區經理審核 → 產生離職 PDF、帳號停用（不能恢復） ---------- */
+function isRegional(){ return CURRENT_USER && CURRENT_USER.role === 'regional_manager'; }
+const RESIGN_FORM_LABELS = [
+  ['reason','離職原因'], ['detail','原因說明'], ['handover','工作交接'], ['returnItems','要歸還的公司物品'],
+  ['phone','離職後聯絡電話'], ['email','離職後 Email'], ['docs','需要的文件'], ['suggest','對公司的建議']
+];
+function resignFormHtml(f){
+  f = f || {};
+  const rows = RESIGN_FORM_LABELS.filter(([k])=> f[k]).map(([k,l])=>`<div class="item-meta"><strong>${l}：</strong>${escapeHtml(String(f[k]))}</div>`);
+  return rows.length ? rows.join('') : '<div class="item-meta">（申請表都沒填）</div>';
 }
 
 function loadResignationRequests(){
@@ -2154,11 +2189,14 @@ function loadResignationRequests(){
         const div = document.createElement('div');
         div.className = 'item';
         div.innerHTML = `
-          <div class="item-head"><strong>${escapeHtml(d.name)} · ${d.store}</strong></div>
-          <div class="item-meta">${d.requestedDate ? '預計離職日期時間：'+new Date(d.requestedDate).toLocaleString('zh-TW') : ''}</div>
+          <div class="item-head"><strong>${escapeHtml(d.name)} · ${escapeHtml(d.store)}</strong><span class="badge pending">待區經理審核</span></div>
+          <div class="item-meta">最後上班日：${d.requestedDate ? new Date(d.requestedDate).toLocaleString('zh-TW') : '未填'}　申請時間：${d.createdAt ? d.createdAt.toDate().toLocaleString('zh-TW') : ''}</div>
+          ${resignFormHtml(d.form)}
           <div class="item-actions">
-            <button class="btn-bad btn-sm" onclick="approveResignation('${doc.id}','${d.uid}')">核准離職</button>
-            <button class="btn-ghost btn-sm" onclick="rejectResignation('${doc.id}')">駁回</button>
+            ${isRegional()
+              ? `<button class="btn-bad btn-sm" onclick="approveResignation('${doc.id}','${d.uid}')">核准離職（產生 PDF）</button>
+                 <button class="btn-ghost btn-sm" onclick="rejectResignation('${doc.id}','${escapeAttr(d.name)}')">駁回</button>`
+              : '<span class="hint" style="margin:0;">離職要由區經理核准</span>'}
           </div>
         `;
         list.appendChild(div);
@@ -2166,13 +2204,123 @@ function loadResignationRequests(){
     }, ()=>{ document.getElementById('resign-list').innerHTML = '<div class="empty">讀取失敗，請檢查 Firebase 設定</div>'; });
 }
 
-function approveResignation(reqId, uid){
-  db.collection('employees').doc(uid).update({ status: '離職' })
-    .then(()=> db.collection('resignation_requests').doc(reqId).update({ status: 'approved', processedBy: CURRENT_USER.name, processedAt: firebase.firestore.FieldValue.serverTimestamp() }))
-    .then(()=> showToast("已核准離職，該帳號下次登入會被擋下"));
+async function approveResignation(reqId, uid){
+  if(!isRegional()){ showToast("離職要由區經理核准"); return; }
+  const ok = await askSafe('確定核准離職？\n\n核准後這個帳號會立刻停用，不能恢復在職。\n系統會同時產生一份離職 PDF 檔讓你存下來。');
+  if(!ok) return;
+  try{
+    const req = await db.collection('resignation_requests').doc(reqId).get();
+    const d = req.data() || {};
+    await db.collection('employees').doc(uid).update({
+      status: '離職', departedAt: d.requestedDate || new Date().toISOString(), departReqId: reqId
+    });
+    await db.collection('resignation_requests').doc(reqId).update({ status: 'approved', processedBy: CURRENT_USER.name, processedAt: firebase.firestore.FieldValue.serverTimestamp() });
+    showToast("已核准離職，正在產生 PDF…");
+    await downloadDeparturePdf(uid);
+  }catch(e){ showToast("核准失敗：" + e.message); }
 }
-function rejectResignation(reqId){
-  db.collection('resignation_requests').doc(reqId).update({ status: 'rejected' }).then(()=>showToast("已駁回申請"));
+async function rejectResignation(reqId, name){
+  if(!isRegional()){ showToast("離職要由區經理處理"); return; }
+  if(!(await askSafe(`駁回 ${name} 的離職申請？（帳號維持在職）`))) return;
+  db.collection('resignation_requests').doc(reqId).update({ status: 'rejected', processedBy: CURRENT_USER.name, processedAt: firebase.firestore.FieldValue.serverTimestamp() })
+    .then(()=>showToast("已駁回申請"));
+}
+
+/* ---------- 離職 PDF：申請表＋基本資料＋出勤／請假／申請／薪資／補休／輔導紀錄 ---------- */
+function loadScriptOnce(src){
+  return new Promise((res, rej)=>{
+    if(document.querySelector(`script[src="${src}"]`)) return res();
+    const el = document.createElement('script'); el.src = src; el.onload = res; el.onerror = ()=>rej(new Error('載入失敗：' + src));
+    document.head.appendChild(el);
+  });
+}
+function tsStr(v){
+  if(!v) return '';
+  if(v.toDate) v = v.toDate();
+  else if(typeof v === 'string' && !/T/.test(v)) return v;
+  const d = new Date(v); return isNaN(d) ? String(v) : d.toLocaleString('zh-TW', { hour12: false });
+}
+function pdfTable(title, heads, rows){
+  if(!rows.length) return `<h3>${title}</h3><p class="muted">（沒有紀錄）</p>`;
+  return `<h3>${title}（${rows.length} 筆）</h3><table><tr>${heads.map(h=>`<th>${h}</th>`).join('')}</tr>${rows.map(r=>`<tr>${r.map(c=>`<td>${escapeHtml(String(c==null?'':c))}</td>`).join('')}</tr>`).join('')}</table>`;
+}
+async function buildDepartureHtml(uid){
+  const empDoc = await db.collection('employees').doc(uid).get();
+  if(!empDoc.exists) throw new Error('找不到這位員工');
+  const e = empDoc.data();
+  const byUid = c => db.collection(c).where('uid','==',uid).get().then(s=>s.docs.map(x=>({ id:x.id, ...x.data() }))).catch(()=>[]);
+  const [reqs, att, leaves, sreqs, sal, comp, coach] = await Promise.all(['resignation_requests','attendance','leave_requests','staff_requests','salary_records','comp_leave','coaching_records'].map(byUid));
+  const ms = v => v && v.toMillis ? v.toMillis() : (v ? new Date(v).getTime() || 0 : 0);
+  const rq = reqs.filter(r=>r.status==='approved').sort((a,b)=>ms(b.createdAt)-ms(a.createdAt))[0] || reqs.sort((a,b)=>ms(b.createdAt)-ms(a.createdAt))[0] || null;
+  const f = (rq && rq.form) || {};
+  const kv = (k,v)=>`<tr><th style="width:28%">${k}</th><td>${escapeHtml(String(v==null||v===''?'—':v))}</td></tr>`;
+  const roleName = (ROLE_OPTIONS.find(r=>r.v===e.role)||{}).l || e.role || '';
+  att.sort((a,b)=>ms(a.createdAt)-ms(b.createdAt));
+  const salRows = sal.sort((a,b)=>String(a.month||'').localeCompare(String(b.month||''))).map(r=>[r.month||'', r.status==='final'?'已結算':(r.status==='draft'?'草稿':'試算'), r.baseSalary||'', r.overtimePay||'', r.suggestedTotal||r.netPay||r.total||'']);
+  const compSum = comp.reduce((t,c)=>t+(Number(c.hours)||0),0);
+  return `
+  <div class="pdf">
+    <h1>復原者手機維修 · 離職員工檔案</h1>
+    <p class="muted">產生時間：${new Date().toLocaleString('zh-TW',{hour12:false})}　產生人：${escapeHtml(CURRENT_USER.name)}</p>
+    <h2>一、離職申請表</h2>
+    <table>
+      ${kv('姓名', e.name)}${kv('門市', e.store)}${kv('職稱', roleName)}
+      ${kv('離職方式', rq ? (rq.type==='dismissed' ? '區經理資遣／設為離職' : '員工自請離職') : '（系統上線前已離職，沒有申請單）')}
+      ${kv('最後上班日', rq && rq.requestedDate ? tsStr(rq.requestedDate) : (e.departedAt ? tsStr(e.departedAt) : ''))}
+      ${kv('申請時間', rq ? tsStr(rq.createdAt) : '')}
+      ${kv('審核人', rq ? (rq.processedBy||'') : '')}${kv('核准時間', rq ? tsStr(rq.processedAt) : '')}
+      ${RESIGN_FORM_LABELS.map(([k,l])=>kv(l, f[k])).join('')}
+    </table>
+    <h2>二、員工基本資料</h2>
+    <table>
+      ${kv('Email（登入帳號）', e.email)}${kv('電話', e.phone)}${kv('身分證字號', e.idNumber)}${kv('出生年月日', e.birthDate)}
+      ${kv('地址', e.address)}${kv('學歷', e.education)}${kv('到職日', e.hireDate)}${kv('年資（到今天）', e.hireDate ? formatTenure(e.hireDate) : '')}
+      ${kv('雇用身分', e.employType==='parttime' ? 'PT／時薪 ' + (e.hourlyRate||'') + ' 元' : '正職（月薪）')}${kv('等級', e.level)}
+      ${kv('基本工資', e.baseSalary)}${kv('證照／技術認證', e.certs)}
+      ${kv('帳號建立時間', tsStr(e.createdAt))}${kv('補休帳戶餘額（未扣已請補休）', fmtNum(compSum) + ' 小時')}
+    </table>
+    <h2>三、紀錄</h2>
+    ${pdfTable('打卡紀錄', ['時間','上／下班','門市','說明'], att.map(a=>[tsStr(a.createdAt), a.type==='out'?'下班':(a.type==='in'?'上班':(a.type||'')), a.store||'', [a.distanceNote, a.abnormalReason ? '異常：' + a.abnormalReason : ''].filter(Boolean).join('；')]))}
+    ${pdfTable('請假紀錄', ['假別','開始','結束','時數','狀態','事由'], leaves.sort((a,b)=>String(a.start).localeCompare(String(b.start))).map(l=>[l.type==='排休調整'?'休假':l.type, l.start, l.end, l.hours||'', l.status==='approved'?'核准':(l.status==='rejected'?'駁回':'待審'), l.reason||'']))}
+    ${pdfTable('申請紀錄', ['申請時間','項目','內容','狀態'], sreqs.sort((a,b)=>ms(a.createdAt)-ms(b.createdAt)).map(r=>[tsStr(r.createdAt), r.category, r.details, r.status==='approved'?'核准':(r.status==='rejected'?'駁回':'待審')]))}
+    ${pdfTable('薪資紀錄', ['月份','狀態','底薪','加班費','合計'], salRows)}
+    ${pdfTable('補休帳戶異動', ['日期','時數','原因'], comp.sort((a,b)=>String(a.date).localeCompare(String(b.date))).map(c=>[c.date, c.hours, c.reason||'']))}
+    ${pdfTable('輔導紀錄', ['日期','類型','事由','內容'], coach.sort((a,b)=>String(a.date).localeCompare(String(b.date))).map(c=>[c.date, c.kind, c.title, c.content]))}
+    <p class="muted" style="margin-top:18px;">本檔由員工系統自動產生，內容為產生當下資料庫的紀錄。</p>
+  </div>`;
+}
+async function downloadDeparturePdf(uid){
+  try{
+    showToast("正在產生離職 PDF…");
+    await loadScriptOnce('https://cdnjs.cloudflare.com/ajax/libs/html2canvas/1.4.1/html2canvas.min.js');
+    await loadScriptOnce('https://cdnjs.cloudflare.com/ajax/libs/jspdf/2.5.1/jspdf.umd.min.js');
+    const html = await buildDepartureHtml(uid);
+    const box = document.createElement('div');
+    box.style.cssText = 'position:fixed;left:-10000px;top:0;width:794px;background:#fff;color:#111;padding:36px;box-sizing:border-box;font-family:"PingFang TC","Noto Sans TC","Microsoft JhengHei",sans-serif;font-size:13px;line-height:1.55;';
+    box.innerHTML = `<style>.pdf h1{font-size:20px;margin:0 0 4px}.pdf h2{font-size:16px;margin:18px 0 6px;border-bottom:2px solid #333;padding-bottom:3px}.pdf h3{font-size:14px;margin:12px 0 4px}.pdf table{width:100%;border-collapse:collapse;margin-bottom:6px}.pdf th,.pdf td{border:1px solid #999;padding:4px 6px;text-align:left;vertical-align:top;word-break:break-all;white-space:pre-wrap}.pdf th{background:#f0f0f0;font-weight:700}.pdf .muted{color:#666;font-size:12px;margin:2px 0}</style>` + html;
+    document.body.appendChild(box);
+    const canvas = await html2canvas(box, { scale: 2, backgroundColor: '#ffffff', windowWidth: 794 });
+    document.body.removeChild(box);
+    const { jsPDF } = window.jspdf;
+    const pdf = new jsPDF({ unit: 'pt', format: 'a4' });
+    const pw = pdf.internal.pageSize.getWidth(), ph = pdf.internal.pageSize.getHeight();
+    const pagePx = Math.floor(canvas.width * ph / pw);
+    for(let y = 0, i = 0; y < canvas.height; y += pagePx, i++){
+      const part = document.createElement('canvas');
+      part.width = canvas.width; part.height = Math.min(pagePx, canvas.height - y);
+      part.getContext('2d').drawImage(canvas, 0, y, canvas.width, part.height, 0, 0, canvas.width, part.height);
+      if(i > 0) pdf.addPage();
+      pdf.addImage(part.toDataURL('image/jpeg', 0.85), 'JPEG', 0, 0, pw, part.height * pw / canvas.width);
+    }
+    const emp = (await db.collection('employees').doc(uid).get()).data() || {};
+    const a = document.createElement('a');
+    a.href = URL.createObjectURL(pdf.output('blob'));
+    a.download = `離職檔案_${emp.name||uid}_${ymd(new Date())}.pdf`;
+    document.body.appendChild(a); a.click(); a.remove();
+    setTimeout(()=>URL.revokeObjectURL(a.href), 60000);
+    db.collection('employees').doc(uid).update({ departPdfAt: firebase.firestore.FieldValue.serverTimestamp() }).catch(()=>{});
+    showToast("離職 PDF 已下載");
+  }catch(e){ showToast("產生 PDF 失敗：" + e.message); }
 }
 
 function loadPendingAccounts(){
@@ -3140,47 +3288,72 @@ function loadTeamAttendance(){
 }
 
 let pendingResignDate = null;
+let pendingResignForm = null;
 let resignCountdownTimer = null;
+let resignCountdownLeft = 0;
 
-function openResignConfirmModal(dt){
-  pendingResignDate = dt;
-  const dtObj = new Date(dt);
-  document.getElementById('resign-confirm-date').textContent = '離職日期時間：' + dtObj.toLocaleString('zh-TW');
+function collectResignForm(){
+  const v = id => (document.getElementById(id).value || '').trim();
+  const items = [...document.querySelectorAll('.rs-item:checked')].map(x=>x.value);
+  if(v('rs-items-other')) items.push(v('rs-items-other'));
+  return {
+    reason: v('rs-reason'), detail: v('rs-detail').slice(0,1000), handover: v('rs-handover').slice(0,1000),
+    returnItems: items.join('、').slice(0,300), phone: v('rs-phone').slice(0,30), email: v('rs-email').slice(0,100),
+    docs: [...document.querySelectorAll('.rs-doc:checked')].map(x=>x.value).join('、'),
+    suggest: v('rs-suggest').slice(0,1000)
+  };
+}
+
+function updateResignConfirmBtn(){
   const btn = document.getElementById('resign-confirm-btn');
-  btn.disabled = true;
-  let remaining = 5;
-  btn.textContent = `確定送出（${remaining}）`;
+  const ok = document.getElementById('resign-confirm-check').checked;
+  btn.disabled = !(ok && resignCountdownLeft <= 0);
+  btn.textContent = resignCountdownLeft > 0 ? `確定送出（${resignCountdownLeft}）` : (ok ? '確定送出離職申請' : '請先勾選上面的確認');
+}
+
+async function openResignConfirmModal(dt){
+  // 已經有一張還在審核中，就不要再送一張
+  try{
+    const ex = await db.collection('resignation_requests').where('uid','==',CURRENT_USER.uid).where('status','==','pending').limit(1).get();
+    if(!ex.empty){ showToast("你已經有一張離職申請在審核中"); return; }
+  }catch(e){}
+  pendingResignDate = dt;
+  pendingResignForm = collectResignForm();
+  const dtObj = new Date(dt);
+  document.getElementById('resign-confirm-date').textContent = '最後上班日：' + dtObj.toLocaleString('zh-TW');
+  document.getElementById('resign-confirm-check').checked = false;
+  resignCountdownLeft = 5;
+  updateResignConfirmBtn();
   clearInterval(resignCountdownTimer);
   resignCountdownTimer = setInterval(()=>{
-    remaining--;
-    if(remaining <= 0){
-      clearInterval(resignCountdownTimer);
-      btn.disabled = false;
-      btn.textContent = '確定送出';
-    } else {
-      btn.textContent = `確定送出（${remaining}）`;
-    }
+    resignCountdownLeft--;
+    if(resignCountdownLeft <= 0) clearInterval(resignCountdownTimer);
+    updateResignConfirmBtn();
   }, 1000);
   document.getElementById('modal-resign-confirm').classList.add('active');
 }
 
 function finalizeResignRequest(){
-  if(!pendingResignDate) return;
+  if(!pendingResignDate || !document.getElementById('resign-confirm-check').checked) return;
+  const btn = document.getElementById('resign-confirm-btn');
+  btn.disabled = true;
   db.collection('resignation_requests').add({
     uid: CURRENT_USER.uid, name: CURRENT_USER.name, store: CURRENT_USER.store,
-    requestedDate: pendingResignDate, status: 'pending', type: 'self',
+    requestedDate: pendingResignDate, status: 'pending', type: 'self', form: pendingResignForm || {},
     createdAt: firebase.firestore.FieldValue.serverTimestamp()
   }).then(()=>{
     closeModal('modal-resign-confirm');
-    showToast("已送出自願離職申請");
-    document.getElementById('req-resign-date').value = '';
-  }).catch(e=> showToast("送出失敗："+e.message));
+    showToast("已送出離職申請，等區經理審核");
+    ['req-resign-date','rs-reason','rs-detail','rs-handover','rs-items-other','rs-phone','rs-email','rs-suggest'].forEach(id=> document.getElementById(id).value = '');
+    document.querySelectorAll('.rs-item,.rs-doc').forEach(x=> x.checked = false);
+  }).catch(e=>{ btn.disabled = false; showToast("送出失敗："+e.message); });
 }
 
 /* ---------- 申請專區（補打卡／薪資條／生日禮金／自願離職） ---------- */
 function toggleResignDateField(){
   const cat = document.getElementById('req-category').value;
   document.getElementById('req-resign-date-field').style.display = cat === '自願離職' ? 'block' : 'none';
+  document.getElementById('req-details-field').style.display = cat === '自願離職' ? 'none' : 'block';
   document.getElementById('req-ot-fields').style.display = cat === '加班' ? 'block' : 'none';
   if(cat === '加班' && !document.getElementById('req-ot-date').value) document.getElementById('req-ot-date').value = ymd(new Date());
 }
@@ -3191,7 +3364,7 @@ function populateMailRecipientOptions(){
   const sel = document.getElementById('mail-recipient');
   if(isManager(CURRENT_USER.role)){
     field.style.display = 'block';
-    sel.innerHTML = employeesCache.filter(e=>e.id!==CURRENT_USER.uid).map(e=>`<option value="${e.id}">${escapeHtml(e.name)}（${e.store}）</option>`).join('');
+    sel.innerHTML = employeesCache.filter(e=>e.id!==CURRENT_USER.uid && (e.status||'在職')==='在職').map(e=>`<option value="${e.id}">${escapeHtml(e.name)}（${e.store}）</option>`).join('');
   } else {
     field.style.display = 'none';
   }
@@ -3540,28 +3713,30 @@ async function loadTeamTodoOverview(){
 }
 
 function loadDepartureRecords(){
-  let q = db.collection('resignation_requests').where('status','==','approved').orderBy('createdAt','desc').limit(50);
+  // 以員工資料的「離職」狀態為準（舊的離職員工可能沒有申請單），每位都可以下載離職 PDF
+  let q = db.collection('employees').where('status','==','離職');
   if(viewStore !== '全部') q = q.where('store','==',viewStore);
   q.onSnapshot(snap=>{
     const list = document.getElementById('departure-list');
     if(snap.empty){ list.innerHTML = '<div class="empty">尚無紀錄</div>'; return; }
-    list.innerHTML = snap.docs.map(doc=>{
+    const ms = v => v && v.toMillis ? v.toMillis() : (v ? new Date(v).getTime() || 0 : 0);
+    const docs = snap.docs.slice().sort((a,b)=> ms(b.data().departedAt) - ms(a.data().departedAt));
+    list.innerHTML = docs.map(doc=>{
       const d = doc.data();
-      const typeLabel = d.type === 'dismissed' ? '區經理資遣' : '員工自請離職';
-      const dateStr = d.requestedDate ? new Date(d.requestedDate).toLocaleString('zh-TW') : '';
       return `<div class="item">
-        <div class="item-head"><strong>${escapeHtml(d.name)} · ${d.store}</strong><span class="badge ${d.type==='dismissed'?'rejected':'pending'}">${typeLabel}</span></div>
-        <div class="item-meta">離職日期時間：${dateStr}　處理人：${d.processedBy||''}</div>
+        <div class="item-head"><strong>${escapeHtml(d.name)} · ${escapeHtml(d.store||'')}</strong><span class="badge rejected">已離職</span></div>
+        <div class="item-meta">${d.departedAt ? '最後上班日：' + tsStr(d.departedAt) : '離職日期未記錄'}${d.departPdfAt ? '　PDF 已產生過' : ''}</div>
+        <div class="item-actions"><button class="btn-ghost btn-sm" onclick="downloadDeparturePdf('${doc.id}')">📄 下載離職檔案 PDF</button></div>
       </div>`;
     }).join('');
-  }, ()=>{ document.getElementById('departure-list').innerHTML = '<div class="empty">讀取失敗，可能需要建立索引</div>'; });
+  }, ()=>{ document.getElementById('departure-list').innerHTML = '<div class="empty">讀取失敗</div>'; });
 }
 
 function loadStaffList(){
   let q = db.collection('employees');
   if(viewStore !== '全部') q = q.where('store','==',viewStore);
   const statusFilterEl = document.getElementById('staff-status-filter');
-  const statusFilter = statusFilterEl ? statusFilterEl.value : '全部';
+  const statusFilter = statusFilterEl ? statusFilterEl.value : '在職';
   if(statusFilter !== '全部') q = q.where('status','==',statusFilter);
   q.onSnapshot(async snap=>{
       const list = document.getElementById('staff-list');
@@ -3576,6 +3751,15 @@ async function buildEmployeeCard(doc){
   const uid = doc.id;
   const d = doc.data();
   const status = d.status || '在職';
+  if(status === '離職'){
+    // 離職員工已封存：不再編輯，只留下載離職檔案
+    const div = document.createElement('div');
+    div.className = 'item';
+    div.innerHTML = `<div class="item-head"><strong>${escapeHtml(d.name)}</strong><span class="badge rejected">已離職</span></div>
+      <div class="item-meta">${escapeHtml(d.store||'')}${d.departedAt ? '　最後上班日：' + tsStr(d.departedAt) : ''}</div>
+      <div class="item-actions"><button class="btn-ghost btn-sm" onclick="downloadDeparturePdf('${uid}')">📄 下載離職檔案 PDF</button></div>`;
+    return div;
+  }
   const roleSelHtml = ROLE_OPTIONS.map(r=>`<option value="${r.v}" ${r.v===d.role?'selected':''}>${r.l}</option>`).join('');
   const levelSelHtml = '<option value="">（未設定）</option>' + LEVEL_OPTIONS.map(l=>`<option ${l===d.level?'selected':''}>${l}</option>`).join('');
   await gradeTableReady;
@@ -3623,9 +3807,9 @@ async function buildEmployeeCard(doc){
     <div class="item-meta" style="margin-top:10px;font-weight:700;color:var(--ink);">帳號權限</div>
     <div class="item-actions" style="align-items:center;">
       <select style="flex:1;" onchange="updateStaffRole('${uid}', this.value)">${roleSelHtml}</select>
-      ${status==='在職'
-        ? `<button class="btn-bad btn-sm" onclick="updateStaffStatus('${uid}','離職','${escapeAttr(d.name)}','${d.store}')">設為離職</button>`
-        : `<button class="btn-good btn-sm" onclick="updateStaffStatus('${uid}','在職','${escapeAttr(d.name)}','${d.store}')">恢復在職</button>`}
+      ${status==='離職'
+        ? `<button class="btn-ghost btn-sm" onclick="downloadDeparturePdf('${uid}')">📄 離職檔案 PDF</button>`
+        : (status==='在職' && isRegional() && uid !== CURRENT_USER.uid ? `<button class="btn-bad btn-sm" onclick="dismissEmployee('${uid}','${escapeAttr(d.name)}','${escapeAttr(d.store)}')">直接設為離職</button>` : '')}
     </div>
 
     <div class="item-meta" style="margin-top:12px;font-weight:700;color:var(--ink);">基本資料（填完後按下方「儲存」）</div>
@@ -3766,18 +3950,23 @@ function calcAnnualLeaveDays(hireDateStr){
 function updateStaffRole(uid, role){
   db.collection('employees').doc(uid).update({ role }).then(()=>showToast("已更新身分"));
 }
-function updateStaffStatus(uid, status, name, store){
-  db.collection('employees').doc(uid).update({ status }).then(()=>{
-    showToast(status==='離職' ? "已設為離職，該帳號下次登入會被擋下" : "已恢復在職");
-    if(status === '離職' && name && store){
-      db.collection('resignation_requests').add({
-        uid, name, store, status: 'approved', type: 'dismissed',
-        requestedDate: new Date().toISOString(),
-        processedBy: CURRENT_USER.name, processedAt: firebase.firestore.FieldValue.serverTimestamp(),
-        createdAt: firebase.firestore.FieldValue.serverTimestamp()
-      });
-    }
-  });
+// 區經理直接讓員工離職（資遣等）：要打員工名字確認，不能恢復
+async function dismissEmployee(uid, name, store){
+  if(!isRegional()){ showToast("只有區經理可以設為離職"); return; }
+  const ok = await askSafe(`確定讓「${name}」離職？\n\n帳號會立刻停用，不能恢復在職。\n一般員工離職請讓他自己在「申請」送離職申請表，這個按鈕是資遣等特殊情況用的。`);
+  if(!ok) return;
+  if(!(await askSafe(`最後確認：「${name}」設為離職，按下去就不能恢復。`))) return;
+  try{
+    const now = new Date().toISOString();
+    const ref = await db.collection('resignation_requests').add({
+      uid, name, store, status: 'approved', type: 'dismissed', requestedDate: now,
+      processedBy: CURRENT_USER.name, processedAt: firebase.firestore.FieldValue.serverTimestamp(),
+      createdAt: firebase.firestore.FieldValue.serverTimestamp()
+    });
+    await db.collection('employees').doc(uid).update({ status: '離職', departedAt: now, departReqId: ref.id });
+    showToast("已設為離職，正在產生 PDF…");
+    await downloadDeparturePdf(uid);
+  }catch(e){ showToast("處理失敗：" + e.message); }
 }
 
 /* =========================================================

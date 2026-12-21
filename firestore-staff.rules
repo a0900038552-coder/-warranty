@@ -6,7 +6,7 @@ rules_version = '2';
 // - 自己註冊的帳號只能建立「待審核、一般員工」的資料，主管核准（狀態改在職）前什麼都讀不到
 // - 員工資料（含身分證、底薪）只有店長／區經理看得到；薪資單員工只看得到自己已結算的
 // - 打卡時間一律是伺服器時間；補打卡只有主管能寫；不在店內 WiFi／店附近的「異常打卡」原因最多 200 字
-// - 角色、狀態、底薪只有主管能改
+// - 角色、狀態、底薪只有主管能改；離職只有區經理能設，設了就不能恢復
 service cloud.firestore {
   match /databases/{database}/documents {
 
@@ -16,9 +16,16 @@ service cloud.firestore {
     // 在職：舊資料可能沒有 status 欄位，網頁當成在職，這裡也一樣
     function isActive() { return hasProfile() && !(me().get('status', '在職') in ['待審核', '離職', '拒絕']); }
     function isManager() { return isActive() && me().get('role', '') in ['store_manager', 'regional_manager']; }
+    function isRegional() { return isActive() && me().get('role', '') == 'regional_manager'; }
     function newData() { return request.resource.data; }
     function onlyChanged(keys) { return newData().diff(resource.data).affectedKeys().hasOnly(keys); }
     function mine() { return newData().uid == request.auth.uid; }
+    // 離職申請表的欄位長度
+    function formOk(f) {
+      return f.get('reason', '').size() <= 40 && f.get('detail', '').size() <= 1000 && f.get('handover', '').size() <= 1000
+        && f.get('returnItems', '').size() <= 300 && f.get('phone', '').size() <= 30 && f.get('email', '').size() <= 100
+        && f.get('docs', '').size() <= 100 && f.get('suggest', '').size() <= 1000;
+    }
 
     // ── 員工資料：本人看自己；主管看全部、改全部 ──
     match /employees/{uid} {
@@ -29,7 +36,12 @@ service cloud.firestore {
         && newData().status == '待審核' && newData().role == 'staff' && newData().baseSalary in [29500, 30900]
         && newData().name is string && newData().name.size() <= 30
         && newData().store in ['楠梓店', '德賢店'];
-      allow update, delete: if isManager();
+      // 離職只能由區經理設定；已離職的不能改回在職（封存），區經理只能補記 PDF 產生時間
+      allow update: if isManager()
+        && (resource.data.get('status', '在職') != '離職'
+            ? (newData().get('status', '') != '離職' || isRegional())
+            : (isRegional() && newData().status == '離職' && onlyChanged(['departPdfAt'])));
+      allow delete: if isRegional();
     }
 
     // ── 薪資：主管全部；員工只看得到「自己的、已結算的」薪資單，只能記錄已讀 ──
@@ -88,9 +100,18 @@ service cloud.firestore {
       allow create: if isManager() || (isActive() && mine() && newData().status == 'pending');
       allow update, delete: if isManager();
     }
+    // ── 離職申請：員工填表送出（不能改、不能撤回）；只有區經理能核准／駁回 ──
     match /resignation_requests/{id} {
-      allow read, update, delete: if isManager();
-      allow create: if isManager() || (isActive() && mine() && newData().status == 'pending');
+      allow read: if isManager() || (signedIn() && resource.data.uid == request.auth.uid);
+      allow update, delete: if isRegional();
+      allow create: if isRegional()
+        || (isActive() && mine() && newData().status == 'pending' && newData().type == 'self'
+            && newData().keys().hasOnly(['uid', 'name', 'store', 'requestedDate', 'status', 'type', 'form', 'createdAt'])
+            && newData().createdAt == request.time
+            && newData().requestedDate is string && newData().requestedDate.size() <= 40
+            && newData().get('form', {}) is map
+            && newData().get('form', {}).keys().hasOnly(['reason', 'detail', 'handover', 'returnItems', 'phone', 'email', 'docs', 'suggest'])
+            && formOk(newData().get('form', {})));
     }
 
     // ── 補休帳戶（加班換補休、手動調整）：員工看自己的；只有主管能寫 ──
