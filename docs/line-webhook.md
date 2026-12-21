@@ -43,7 +43,7 @@ Google Apps Script，一支程式處理所有 LINE 事件。**改完要手動貼
 - **同業價格**：`WEB_SOURCES`、`refreshWebPrices`（每天 06:00）；傻傻修價目是圖片，價格手動登打在 `SASA_DATA`
 - **圖文選單**：`setupRichMenu`、`createMenu_`
 - **備份／還原**：`backupFirestore`（每月 1 號 03:00）、`restoreBackup_`
-- **員工系統（另一個專案 `warranty-system-4d18d`）**：`staffDigest`（每天 12:00、22:30 推給老闆：沒打卡、異常打卡、待審假單／申請、員工反映未讀；`staffDigestPreview` 只看內容不傳）、`staffMailNotify_`（`?action=staffMail`，員工寄「向上反映」→ 立刻通知老闆＋有設 `HR_EMAIL` 就寄副本；核對員工系統登入身分、每封只通知一次、每人每天最多 10 次）。讀資料用 GAS 擁有者的 Google 權限（`ScriptApp.getOAuthToken`），`appsscript.json` 要有 `https://www.googleapis.com/auth/datastore` 權限
+- **員工系統（另一個專案 `warranty-system-4d18d`）**：`staffDigest`（每天 12:00、22:30 推給老闆：沒打卡（PT 只看今天有排班、而且班已經開始的）、異常打卡、待審假單／申請、員工反映未讀；`staffDigestPreview` 只看內容不傳）、`staffMailNotify_`（`?action=staffMail`，員工寄「向上反映」→ 立刻通知老闆＋有設 `HR_EMAIL` 就寄副本；核對員工系統登入身分、每封只通知一次、每人每天最多 10 次）。`staffIcs_`（`?action=staffIcs&k=亂碼`，手機行事曆訂閱：核准的假、公休日、PT 班表；亂碼存在 `private_settings/ics`，網頁可換新；內容 15 分鐘快取）。讀資料用 GAS 擁有者的 Google 權限（`ScriptApp.getOAuthToken`），`appsscript.json` 要有 `https://www.googleapis.com/auth/datastore` 權限
 
 ## 指令碼屬性（機密，不寫進程式碼）
 `BOT_EMAIL`（機器人登入 Firebase 的帳號，沒設用舊的 linebot@grandmasterfix.com.tw；換帳號時 `care/firestore.rules` 白名單要先加新的）、`BOT_PASSWORD`、`NANZI_TOKEN`、`DEXIAN_TOKEN`、`QUOTE_TOKEN`、`QUOTE_KEY`、`STORE_KEY`（兩店 webhook 暗號）、`TEAM_CODE`（店員加入暗號「我是店員XXXX」，老闆私訊機器人「店員暗號」可查）、`QUOTE_OWNER`、`QUOTE_TEAM`、`BOOKING_SHEET_ID`、`PRICE_SHEET_ID`（維修價目表，沒設用程式裡的預設 ID）、`HR_EMAIL`（員工反映副本信箱，例如 hr@gmfix.com.tw，沒設就不寄）；`STAFFMAIL_*`（已通知過的員工信件，程式自己記）；`MANUAL_CHAT`（手動聊天名單，程式自己記）；`WEB_HASH_*` / `WEB_RUN_*` / `WEB_CHECK_*` / `WEB_STALE_*` 是程式自己記的狀態。

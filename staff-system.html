@@ -10,6 +10,7 @@
 <script src="https://www.gstatic.com/firebasejs/9.23.0/firebase-auth-compat.js"></script>
 <script src="https://www.gstatic.com/firebasejs/9.23.0/firebase-firestore-compat.js"></script>
 <script src="https://accounts.google.com/gsi/client" async defer></script>
+<script type="module">import { ask } from './care/ask.js?v=20261221'; window.ask = ask;</script>
 <style>
   /* 版面與配色跟保固系統（care/index.html）一致：深色頂欄＋紅線、膠囊分頁、白色卡片 */
   :root{
@@ -129,6 +130,20 @@
   .cal-dow{font-size:12px;color:var(--mute);text-align:center;font-weight:600;padding-bottom:4px;}
   .cal-day{min-height:56px;border:1px solid var(--line);border-radius:6px;padding:4px;font-size:11px;background:#fff;}
   .cal-day.empty-cell{border:none;background:none;}
+  .seg{display:inline-flex;gap:4px;margin-left:6px;} .seg button{padding:3px 10px;font-size:12px;border-radius:99px;border:1px solid var(--line);background:#fff;color:var(--ink);font-weight:600;} .seg button.active{background:var(--ink);color:#fff;border-color:var(--ink);}
+  .ppl-wrap{overflow-x:auto;-webkit-overflow-scrolling:touch;}
+  .ppl-table{border-collapse:collapse;font-size:11px;}
+  .ppl-table th,.ppl-table td{border:1px solid var(--line);min-width:24px;height:24px;text-align:center;padding:1px 2px;white-space:nowrap;}
+  .ppl-table th.name,.ppl-table td.name{position:sticky;left:0;background:#fff;z-index:1;text-align:left;min-width:64px;padding:2px 6px;font-weight:700;}
+  .ppl-table .we{color:var(--bad);} .ppl-table .closed{background:#fee2e2;}
+  .lt{display:inline-block;border-radius:4px;padding:0 3px;font-weight:700;}
+  .shift-table{border-collapse:collapse;font-size:12px;width:100%;}
+  .shift-table th,.shift-table td{border:1px solid var(--line);padding:4px;text-align:center;min-width:62px;}
+  .shift-table td.name{text-align:left;font-weight:700;white-space:nowrap;}
+  .shift-table td.cell{cursor:pointer;} .shift-table td.cell:hover{background:#f9fafb;}
+  .shift-chip{display:inline-block;background:#dbeafe;color:var(--blue);border-radius:6px;padding:1px 5px;font-weight:700;font-size:11px;}
+  .bal-row{display:flex;justify-content:space-between;gap:8px;border-top:1px solid var(--line);padding:8px 0;font-size:14px;} .bal-row b{font-size:18px;}
+  .hint{font-size:12px;color:var(--ink-soft);margin-top:-6px;}
   .cal-day .d-num{color:var(--mute);font-size:11px;font-weight:600;}
   .cal-day .d-tag{background:#fee2e2;color:var(--copper-dark);border-radius:4px;padding:1px 3px;font-size:10px;margin-top:2px;display:block;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;}
 
@@ -246,11 +261,9 @@
 
     <!-- LEAVE PANEL -->
     <section id="panel-leave" class="panel">
-      <div class="card">
-        <h3>Google 帳號連結（日曆同步用）</h3>
-        <p style="font-size:12px;color:var(--ink-soft);margin-top:-6px;">第一次使用排休/核准假單的日曆同步前，請先點這顆按鈕完成授權，避免平板/手機瀏覽器把跳出的授權視窗擋掉</p>
-        <button class="btn-ghost btn-block" id="google-connect-btn" onclick="connectGoogleAccount()">🔗 連結 Google 帳號</button>
-        <div id="google-connect-status" class="item-meta" style="margin-top:6px;"></div>
+      <div class="card" id="leave-balance-card">
+        <h3>我的特休／補休</h3>
+        <div id="leave-balance-body"><div class="empty">載入中…</div></div>
       </div>
       <div class="card">
         <h3 id="leave-form-title">提出請假申請</h3>
@@ -258,11 +271,14 @@
           <select id="leave-for" class="leave-for-select" onchange="document.getElementById('leave-form-title').textContent = this.value ? '幫員工排假' : '提出請假申請'"></select>
         </div>
         <div class="field"><label>假別</label>
-          <select id="leave-type" class="leave-type-select"></select>
+          <select id="leave-type" class="leave-type-select" onchange="toggleLeaveHours('leave')"></select>
         </div>
         <div class="rowline">
           <div class="field"><label>起始日期</label><input type="date" id="leave-start" onchange="document.getElementById('leave-end').min=this.value"></div>
           <div class="field"><label>結束日期</label><input type="date" id="leave-end"></div>
+        </div>
+        <div class="field leave-hours-wrap" id="leave-hours-wrap" style="display:none;"><label>時數（特休／補休可以請半天或幾小時，只限單日）</label>
+          <select id="leave-hours" class="leave-hours-select"></select>
         </div>
         <div class="field"><label>原因 / 備註</label><textarea id="leave-reason" rows="2"></textarea></div>
         <div class="field">
@@ -293,10 +309,49 @@
         <button class="btn-ghost btn-block" onclick="exportLeaveRangeCSV()">匯出區間休假表（Excel）</button>
       </div>
       <div class="card">
-        <h3><button class="btn-ghost btn-sm" onclick="changeCalMonth(-1)">‹ 上月</button> <span id="cal-month-label"></span> <button class="btn-ghost btn-sm" onclick="changeCalMonth(1)">下月 ›</button></h3>
+        <h3><button class="btn-ghost btn-sm" onclick="changeCalMonth(-1)">‹ 上月</button> <span id="cal-month-label"></span> <button class="btn-ghost btn-sm" onclick="changeCalMonth(1)">下月 ›</button>
+          <span class="seg"><button id="cal-mode-month" class="active" onclick="setCalMode('month')">月曆</button><button id="cal-mode-people" onclick="setCalMode('people')">人員表</button></span></h3>
         <div id="leave-calendar"><div class="empty">載入中…</div></div>
       </div>
+      <div class="card" id="shift-card" style="display:none;">
+        <h3><button class="btn-ghost btn-sm" onclick="changeShiftWeek(-1)">‹ 上週</button> <span id="shift-week-label"></span> <button class="btn-ghost btn-sm" onclick="changeShiftWeek(1)">下週 ›</button></h3>
+        <p class="hint" id="shift-hint">PT／貼班用週班表：有排班的日子沒打卡才會提醒；薪資工時以打卡為準，但比排班早到的部分從排班時間開始算。</p>
+        <div id="shift-table" style="overflow-x:auto;"><div class="empty">載入中…</div></div>
+        <div id="shift-mgr-tools" style="display:none;margin-top:10px;">
+          <button class="btn-ghost btn-block" onclick="copyLastWeekShifts()">📋 把上週的班複製到這週（這週已排的不會被蓋掉）</button>
+          <details style="margin-top:8px;"><summary style="font-size:13px;cursor:pointer;">常用班別（排班時一鍵帶入）</summary>
+            <div class="field" style="margin-top:6px;"><label>一行一個，例如「早班 10:30-16:00」</label><textarea id="shift-templates" rows="3"></textarea></div>
+            <button class="btn-ghost btn-sm" onclick="saveShiftTemplates()">儲存常用班別</button>
+          </details>
+        </div>
+      </div>
+      <div class="card" id="balance-overview-card" style="display:none;">
+        <h3>全員特休／補休餘額</h3>
+        <p class="hint">特休依到職日算（週年制）；補休是加班換來的時數，當年 12/31 前沒休完要折成加班費。</p>
+        <button class="btn-ghost btn-block" onclick="loadBalanceOverview()">計算全員餘額</button>
+        <div id="balance-overview" style="margin-top:8px;"></div>
+        <details style="margin-top:10px;"><summary style="font-size:13px;cursor:pointer;">手動調整補休時數（補登、更正、年底折現扣除）</summary>
+          <div class="field" style="margin-top:6px;"><label>員工</label><select id="comp-emp"></select></div>
+          <div class="rowline">
+            <div class="field"><label>日期</label><input type="date" id="comp-date"></div>
+            <div class="field"><label>時數（扣除請打負數）</label><input type="number" id="comp-hours" step="0.5" placeholder="例：4 或 -4"></div>
+          </div>
+          <div class="field"><label>原因</label><input id="comp-reason" placeholder="例：12/24 加班補登"></div>
+          <button class="btn-primary btn-block" onclick="saveCompAdjust()">儲存</button>
+        </details>
+      </div>
+      <div class="card" id="ics-card" style="display:none;">
+        <h3>📱 手機行事曆訂閱</h3>
+        <p class="hint">設定一次，大家核准的假、公休日、PT 班表就會自動出現在你的 iPhone 行事曆（只能看不能改，約 1 小時更新一次）。不用再登入 Google。</p>
+        <div id="ics-status"><div class="empty">載入中…</div></div>
+      </div>
       <div class="card"><h3>本店申請紀錄</h3><div id="leave-list"><div class="empty">載入中…</div></div></div>
+      <div class="card">
+        <h3>Google 帳號連結（上傳附件、舊的 Google 日曆同步）</h3>
+        <p style="font-size:12px;color:var(--ink-soft);margin-top:-6px;">要看假表建議改用上面的「手機行事曆訂閱」。這個連結只有上傳附件到雲端硬碟、或還想同步舊的 Google 日曆時才需要。</p>
+        <button class="btn-ghost btn-block" id="google-connect-btn" onclick="connectGoogleAccount()">🔗 連結 Google 帳號</button>
+        <div id="google-connect-status" class="item-meta" style="margin-top:6px;"></div>
+      </div>
     </section>
 
     <!-- TODO PANEL -->
@@ -312,6 +367,10 @@
       <div class="card" id="my-mail-todo-card" style="display:none;">
         <h3>未讀信件</h3>
         <div id="my-mail-todo-list"></div>
+      </div>
+      <div class="card" id="my-coach-card" style="display:none;">
+        <h3>主管給你的紀錄（輔導／表揚）</h3>
+        <div id="my-coach-list"></div>
       </div>
       <div class="card" id="my-todo-empty-card">
         <div class="empty">目前沒有待辦事項</div>
@@ -383,12 +442,23 @@
         <div class="field"><label>申請項目</label>
           <select id="req-category" onchange="toggleResignDateField()">
             <option value="補打卡">補打卡</option>
+            <option value="加班">加班（換補休或領加班費）</option>
             <option value="薪資條">薪資條</option>
             <option value="生日禮金">生日禮金</option>
             <option value="自願離職">自願離職</option>
           </select>
         </div>
         <div class="field" id="req-resign-date-field" style="display:none;"><label>預計離職日期時間</label><input type="datetime-local" id="req-resign-date"></div>
+        <div id="req-ot-fields" style="display:none;">
+          <div class="rowline">
+            <div class="field"><label>加班日期</label><input type="date" id="req-ot-date"></div>
+            <div class="field"><label>加班時數</label><input type="number" id="req-ot-hours" min="0.5" max="12" step="0.5" placeholder="例：2"></div>
+          </div>
+          <div class="field"><label>要換補休還是領加班費？</label>
+            <select id="req-ot-choice"><option value="comp">換補休（加班幾小時就存幾小時，可以之後請「補休」）</option><option value="pay">領加班費（月底算進薪水）</option></select>
+          </div>
+          <p class="hint" style="margin-top:0;">補休當年 12/31 前沒休完，會折成加班費發給你。</p>
+        </div>
         <div class="field"><label>說明</label><textarea id="req-details" rows="2" placeholder="例：補打卡請寫明日期與上/下班；薪資條請寫明月份"></textarea></div>
         <button class="btn-primary btn-block" onclick="submitStaffRequest()">送出申請</button>
       </div>
@@ -500,6 +570,23 @@
           </select>
         </div>
         <div id="staff-list"><div class="empty">載入中…</div></div>
+      </div>
+      <div class="card" id="coach-card">
+        <h3>📝 輔導紀錄</h3>
+        <p class="hint">記錄輔導、提醒、表揚。預設只有主管看得到；勾「給員工看」的，員工會在「待辦事項」看到並按已讀。勞資有爭議時這是重要紀錄。</p>
+        <div class="field"><label>員工</label><select id="coach-emp" onchange="loadCoachRecords()"></select></div>
+        <div id="coach-list"><div class="empty">請選擇員工</div></div>
+        <details style="margin-top:10px;"><summary style="font-size:13px;cursor:pointer;font-weight:700;">＋ 新增一筆紀錄</summary>
+          <div class="rowline" style="margin-top:6px;">
+            <div class="field"><label>日期</label><input type="date" id="coach-date"></div>
+            <div class="field"><label>類型</label><select id="coach-kind"><option>輔導</option><option>口頭提醒</option><option>書面警告</option><option>表揚</option><option>其他</option></select></div>
+          </div>
+          <div class="field"><label>事由</label><input id="coach-title" maxlength="60" placeholder="例：連續三天遲到"></div>
+          <div class="field"><label>內容（談了什麼、雙方說法、約定事項）</label><textarea id="coach-content" rows="4" maxlength="3000"></textarea></div>
+          <div class="field"><label>改善期限（選填）</label><input type="date" id="coach-deadline"></div>
+          <label style="display:flex;gap:6px;align-items:center;font-size:13px;margin-bottom:8px;"><input type="checkbox" id="coach-shared" style="width:auto;"> 給員工看（員工會收到並按已讀）</label>
+          <button class="btn-primary btn-block" onclick="saveCoachRecord()">儲存紀錄</button>
+        </details>
       </div>
     </section>
 
@@ -673,7 +760,10 @@
       <select id="quick-leave-for" class="leave-for-select"></select>
     </div>
     <div class="field"><label>假別</label>
-      <select id="quick-leave-type" class="leave-type-select"></select>
+      <select id="quick-leave-type" class="leave-type-select" onchange="toggleLeaveHours('quick-leave')"></select>
+    </div>
+    <div class="field leave-hours-wrap" id="quick-leave-hours-wrap" style="display:none;"><label>時數</label>
+      <select id="quick-leave-hours" class="leave-hours-select"></select>
     </div>
     <div class="field"><label>備註（選填）</label><textarea id="quick-leave-reason" rows="2"></textarea></div>
     <button class="btn-primary btn-block" onclick="submitQuickLeave()">送出申請</button>
@@ -721,6 +811,22 @@
       <div class="field"><label>安全庫存</label><input type="number" id="new-item-min" value="2" min="0"></div>
     </div>
     <button class="btn-primary btn-block" onclick="confirmAddItem()">新增</button>
+  </div>
+</div>
+
+<!-- MODAL: PT shift editor -->
+<div class="modal-bg" id="modal-shift">
+  <div class="modal">
+    <button class="modal-close" onclick="closeModal('modal-shift')">&times;</button>
+    <h3 id="shift-modal-title">排班</h3>
+    <input type="hidden" id="shift-uid"><input type="hidden" id="shift-date">
+    <div id="shift-template-btns" style="display:flex;flex-wrap:wrap;gap:6px;margin-bottom:10px;"></div>
+    <div class="rowline">
+      <div class="field"><label>上班</label><input type="time" id="shift-start"></div>
+      <div class="field"><label>下班</label><input type="time" id="shift-end"></div>
+    </div>
+    <button class="btn-primary btn-block" onclick="saveShift()">儲存</button>
+    <button class="btn-bad btn-block" style="margin-top:8px;" id="shift-del-btn" onclick="deleteShift()">這天不排班（刪除）</button>
   </div>
 </div>
 
@@ -1121,6 +1227,10 @@ function enterApp(){
   document.getElementById('transfer-pending-card').style.display = isManager(CURRENT_USER.role) ? 'block' : 'none';
   document.getElementById('transfer-settled-card').style.display = isManager(CURRENT_USER.role) ? 'block' : 'none';
   document.getElementById('pending-requests-card').style.display = isManager(CURRENT_USER.role) ? 'block' : 'none';
+  document.getElementById('balance-overview-card').style.display = isManager(CURRENT_USER.role) ? 'block' : 'none';
+  document.getElementById('ics-card').style.display = isManager(CURRENT_USER.role) ? 'block' : 'none';
+  document.getElementById('shift-card').style.display = (isManager(CURRENT_USER.role) || CURRENT_USER.employType === 'parttime') ? 'block' : 'none';
+  document.getElementById('shift-mgr-tools').style.display = isManager(CURRENT_USER.role) ? 'block' : 'none';
 
   viewStore = CURRENT_USER.role === 'regional_manager' ? '全部' : CURRENT_USER.store;
   document.getElementById('inv-store-label').textContent = viewStore;
@@ -1129,6 +1239,10 @@ function enterApp(){
 
   buildCatTabs();
   populateLeaveTypeSelects();
+  populateLeaveHoursSelects();
+  loadMyBalance();
+  loadMyShifts();
+  loadMyCoachRecords();
   loadAnnouncements();
   loadTyphoonDays();
   loadLeaveRequests();
@@ -1144,7 +1258,7 @@ function enterApp(){
     const now = new Date();
     exportMonthEl.value = `${now.getFullYear()}-${String(now.getMonth()+1).padStart(2,'0')}`;
   }
-  if(isManager(CURRENT_USER.role)){ loadStaffList(); loadResignationRequests(); loadDepartureRecords(); loadPendingAccounts(); loadPayrollEmployeeOptions(); loadTeamAttendance(); loadPendingStaffRequests(); }
+  if(isManager(CURRENT_USER.role)){ loadShiftTemplates(); loadIcsSettings(); loadStaffList(); loadResignationRequests(); loadDepartureRecords(); loadPendingAccounts(); loadPayrollEmployeeOptions(); loadTeamAttendance(); loadPendingStaffRequests(); }
 }
 
 function renderStoreSelectors(){
@@ -1362,7 +1476,8 @@ function updateMyTodoEmptyState(){
   const mailCard = document.getElementById('my-mail-todo-card');
   const emptyCard = document.getElementById('my-todo-empty-card');
   if(!emptyCard) return;
-  const allEmpty = checkinCard.style.display === 'none' && annCard.style.display === 'none' && (!mailCard || mailCard.style.display === 'none');
+  const coachCard = document.getElementById('my-coach-card');
+  const allEmpty = checkinCard.style.display === 'none' && annCard.style.display === 'none' && (!mailCard || mailCard.style.display === 'none') && (!coachCard || coachCard.style.display === 'none');
   emptyCard.style.display = allEmpty ? 'block' : 'none';
 }
 
@@ -1488,17 +1603,22 @@ async function submitLeave(){
   }
 
   const who = leaveTarget('leave-for', type);
+  const hours = leaveHoursInput('leave', type, start, end);
+  if(hours === false) return;
+  if(!(await checkLeaveBalance(who, type, start, end, hours))) return;
   const rec = {
     name: who.name, uid: who.uid, store: who.store,
     type, start, end, reason, status: who.status, seenByRequester: true,
     photoData: photoData || null,
     createdAt: firebase.firestore.FieldValue.serverTimestamp()
   };
+  if(hours) rec.hours = hours;
   if(who.byManager) rec.scheduledBy = who.scheduledBy;
   db.collection('leave_requests').add(rec).then((docRef)=>{
     showToast(who.byManager ? `已幫 ${who.name} 排好假` : who.status==='approved' ? "已排休（不需審核）" : "已送出申請");
     document.getElementById('leave-reason').value='';
     document.getElementById('leave-photo').value='';
+    if(who.uid === CURRENT_USER.uid) loadMyBalance();
     if(who.status==='approved') syncLeaveCalendar(docRef.id, { name: who.name, type, start, end });
   }).catch(e=>showToast("送出失敗："+e.message));
 }
@@ -1529,7 +1649,7 @@ function toggleNotifPanel(){
 }
 
 function loadLeaveRequests(){
-  let q = db.collection('leave_requests').orderBy('createdAt','desc').limit(50);
+  let q = db.collection('leave_requests').orderBy('createdAt','desc').limit(100);
   if(viewStore !== '全部') q = q.where('store','==',viewStore);
   q.onSnapshot(snap=>{
       setTimeout(()=>markMissedCheckLoaded('leave'), 0); // 這次讀完後再判斷未打卡
@@ -1585,16 +1705,16 @@ function changeCalMonth(delta){
 
 // 假別：value 存進資料庫（'排休調整' 是舊名稱，畫面顯示「休假（排休）」）；扣薪比例依勞基法／性平法
 const LEAVE_TYPES = [
-  { v:'排休調整', l:'休假（排休／例假／休息日）', short:'休', deduct:0 },
-  { v:'特休', l:'特休', short:'特', deduct:0 },
-  { v:'補休', l:'補休（加班換的）', short:'補', deduct:0 },
-  { v:'事假', l:'事假（不給薪）', short:'事', deduct:1 },
-  { v:'病假', l:'病假（半薪）', short:'病', deduct:0.5 },
-  { v:'生理假', l:'生理假（半薪）', short:'生', deduct:0.5 },
-  { v:'公假', l:'公假', short:'公', deduct:0 },
-  { v:'婚假', l:'婚假', short:'婚', deduct:0 },
-  { v:'喪假', l:'喪假', short:'喪', deduct:0 },
-  { v:'其他', l:'其他', short:'他', deduct:0 }
+  { v:'排休調整', l:'休假（排休／例假／休息日）', short:'休', deduct:0, bg:'#e5e7eb', fg:'#374151' },
+  { v:'特休', l:'特休', short:'特', deduct:0, bg:'#dcfce7', fg:'#15803d' },
+  { v:'補休', l:'補休（加班換的）', short:'補', deduct:0, bg:'#dbeafe', fg:'#1d4ed8' },
+  { v:'事假', l:'事假（不給薪）', short:'事', deduct:1, bg:'#ffedd5', fg:'#c2410c' },
+  { v:'病假', l:'病假（半薪）', short:'病', deduct:0.5, bg:'#fee2e2', fg:'#b91c1c' },
+  { v:'生理假', l:'生理假（半薪）', short:'生', deduct:0.5, bg:'#fce7f3', fg:'#be185d' },
+  { v:'公假', l:'公假', short:'公', deduct:0, bg:'#ede9fe', fg:'#6d28d9' },
+  { v:'婚假', l:'婚假', short:'婚', deduct:0, bg:'#fef9c3', fg:'#a16207' },
+  { v:'喪假', l:'喪假', short:'喪', deduct:0, bg:'#f3f4f6', fg:'#111827' },
+  { v:'其他', l:'其他', short:'他', deduct:0, bg:'#f3f4f6', fg:'#4b5563' }
 ];
 const LEAVE_TYPE_SHORT = Object.fromEntries(LEAVE_TYPES.map(t=>[t.v, t.short]));
 
@@ -1630,6 +1750,7 @@ function exportLeaveRangeCSV(){
 }
 
 function renderLeaveCalendar(approvedLeaves){
+  if(calMode === 'people') return renderLeavePeopleTable(approvedLeaves);
   const year = calViewDate.getFullYear(), month = calViewDate.getMonth(); // 0-indexed
   document.getElementById('cal-month-label').textContent = `${year}年${month+1}月`;
   const firstDow = new Date(year, month, 1).getDay();
@@ -1682,8 +1803,8 @@ function openDayEditor(dateStr){
   list.innerHTML = html;
   modal.classList.add('active');
 }
-function deleteLeaveRequest(id){
-  if(!confirm('確定要刪除這筆假單嗎？此動作無法復原。')) return;
+async function deleteLeaveRequest(id){
+  if(!(await askSafe('確定要刪除這筆假單嗎？此動作無法復原。'))) return;
   const prev = leaveDocsCache[id];
   if(prev && prev.calendarEventId) removeLeaveFromCalendar(prev);
   db.collection('leave_requests').doc(id).delete().then(()=>{ showToast("已刪除"); openDayEditor(document.getElementById('day-editor-title').textContent.replace(' 假單','')); });
@@ -1694,22 +1815,28 @@ function openQuickLeaveModal(dateStr){
   document.getElementById('quick-leave-date-label').textContent = dateStr;
   document.getElementById('quick-leave-type').value = isManager(CURRENT_USER.role) ? '排休調整' : '特休';
   document.getElementById('quick-leave-reason').value = '';
+  toggleLeaveHours('quick-leave');
   document.getElementById('modal-quick-leave').classList.add('active');
 }
-function submitQuickLeave(){
+async function submitQuickLeave(){
   const date = document.getElementById('quick-leave-date').value;
   const type = document.getElementById('quick-leave-type').value;
   const reason = document.getElementById('quick-leave-reason').value.trim();
   const who = leaveTarget('quick-leave-for', type);
+  const hours = leaveHoursInput('quick-leave', type, date, date);
+  if(hours === false) return;
+  if(!(await checkLeaveBalance(who, type, date, date, hours))) return;
   const rec = {
     name: who.name, uid: who.uid, store: who.store,
     type, start: date, end: date, reason, status: who.status, seenByRequester: true,
     photoData: null,
     createdAt: firebase.firestore.FieldValue.serverTimestamp()
   };
+  if(hours) rec.hours = hours;
   if(who.byManager) rec.scheduledBy = who.scheduledBy;
   db.collection('leave_requests').add(rec).then((docRef)=>{
     closeModal('modal-quick-leave');
+    if(who.uid === CURRENT_USER.uid) loadMyBalance();
     showToast(who.byManager ? `已幫 ${who.name} 排好假` : who.status==='approved' ? "已排休（不需審核）" : "已送出申請");
     if(who.status==='approved') syncLeaveCalendar(docRef.id, { name: who.name, type, start: date, end: date });
   }).catch(e=>showToast("送出失敗："+e.message));
@@ -1961,8 +2088,8 @@ function settleTransfer(id){
 }
 
 
-function requestResignation(){
-  if(!confirm('確定要提出離職申請嗎？送出後將由店長/區經理審核。')) return;
+async function requestResignation(){
+  if(!(await askSafe('確定要提出離職申請嗎？送出後將由店長/區經理審核。'))) return;
   db.collection('resignation_requests').add({
     uid: CURRENT_USER.uid, name: CURRENT_USER.name, store: CURRENT_USER.store,
     status: 'pending', createdAt: firebase.firestore.FieldValue.serverTimestamp()
@@ -2056,6 +2183,8 @@ function loadPayrollEmployeeOptions(){
     populateEmpCalSelect();
     populateMailRecipientOptions();
     populateLeaveForSelects();
+    populateEmpSelect('comp-emp'); populateEmpSelect('coach-emp');
+    renderShiftTable();
     loadTeamTodoOverview();
     loadTeamAnnouncementTodoOverview();
   });
@@ -2198,9 +2327,11 @@ async function calcPayroll(){
 
   if(isPT){
     // ---- PT／貼班：用打卡時數 × 時薪計算，不套用月薪底薪那套邏輯 ----
-    let hoursWorked = 0;
-    prMonthlyAttendance.forEach(d=>{ if(d.in && d.out && d.out > d.in) hoursWorked += (d.out - d.in) / 3600000; });
-    hoursWorked = Math.round(hoursWorked * 10) / 10;
+    // 工時：以打卡為準；比排班早到的部分從排班開始時間算；每天以 15 分鐘為單位（不滿 15 分鐘不算）
+    const shiftSnap = await db.collection('shifts').where('uid','==',uid).get().catch(()=>null);
+    const shiftByDate = {};
+    if(shiftSnap) shiftSnap.forEach(doc=>{ const s = doc.data(); if(s.date >= monthStart && s.date <= monthEnd) shiftByDate[s.date] = s; });
+    const hoursWorked = ptPayableHours(prMonthlyAttendance, shiftByDate);
     const mwH = minWage(month).hourly;
     const hourlyRate = Math.max(emp.hourlyRate || mwH, mwH); // 不得低於當月最低時薪
     const rateRaised = (emp.hourlyRate || mwH) < mwH;
@@ -2210,7 +2341,7 @@ async function calcPayroll(){
     prLaborIns = 0;
     prHealthIns = 0;
 
-    document.getElementById('pr-base').textContent = `${prBaseSalary.toLocaleString()}（本月工時 ${hoursWorked} 小時 × 時薪 ${hourlyRate} 元${rateRaised ? '，原設定 '+emp.hourlyRate+' 元低於當月最低時薪，已自動以最低時薪計算，請到員工管理更新' : ''}）`;
+    document.getElementById('pr-base').textContent = `${prBaseSalary.toLocaleString()}（本月工時 ${hoursWorked} 小時（打卡為準，比排班早到從排班時間算，每 15 分鐘一單位）× 時薪 ${hourlyRate} 元${rateRaised ? '，原設定 '+emp.hourlyRate+' 元低於當月最低時薪，已自動以最低時薪計算，請到員工管理更新' : ''}）`;
     document.getElementById('pr-typhoon').textContent = '不適用（PT／貼班）';
     document.getElementById('pr-typhoon-days').textContent = 'PT／貼班人員免此項扣款';
     document.getElementById('pr-leave-deduct').textContent = '不適用（PT／貼班）';
@@ -2531,7 +2662,7 @@ async function clearStoreWifi(){
 
 // 未打卡提醒：只提醒、不鎖打卡按鈕（以前會鎖，員工常打不上卡）
 // 打卡紀錄、假單、公休三樣都讀到之後才判斷，避免「昨天有請假」還被提醒
-const missedCheckLoaded = { attend:false, leave:false, typhoon:false };
+const missedCheckLoaded = { attend:false, leave:false, typhoon:false, shift:false };
 function markMissedCheckLoaded(key){
   missedCheckLoaded[key] = true;
   if(CURRENT_USER && missedCheckLoaded.attend) checkMissedCheckin();
@@ -2564,14 +2695,13 @@ function formatMissingDay(m){
 }
 
 function checkMissedCheckin(){
-  // PT／貼班人員沒有固定班表，跳過未打卡檢查（之後改看排班表）
-  if(CURRENT_USER.employType === 'parttime'){
-    renderMyTodoList([]);
-    return;
-  }
   if(!missedCheckLoaded.attend || !missedCheckLoaded.leave || !missedCheckLoaded.typhoon) return;
-
-  const missingDays = computeMissingDays(CURRENT_USER.uid, CURRENT_USER.store, CURRENT_USER.hireDate, myAttendCache, CURRENT_USER.weeklyOff);
+  // PT／貼班：只看有排班的日子
+  const isPT = CURRENT_USER.employType === 'parttime';
+  if(isPT && !missedCheckLoaded.shift) return;
+  const missingDays = isPT
+    ? computePTMissingDays(CURRENT_USER.uid, CURRENT_USER.store, myAttendCache, myShifts)
+    : computeMissingDays(CURRENT_USER.uid, CURRENT_USER.store, CURRENT_USER.hireDate, myAttendCache, CURRENT_USER.weeklyOff);
   renderMyTodoList(missingDays);
 
   const y = new Date(); y.setDate(y.getDate()-1);
@@ -2988,8 +3118,10 @@ function finalizeResignRequest(){
 
 /* ---------- 申請專區（補打卡／薪資條／生日禮金／自願離職） ---------- */
 function toggleResignDateField(){
-  const isResign = document.getElementById('req-category').value === '自願離職';
-  document.getElementById('req-resign-date-field').style.display = isResign ? 'block' : 'none';
+  const cat = document.getElementById('req-category').value;
+  document.getElementById('req-resign-date-field').style.display = cat === '自願離職' ? 'block' : 'none';
+  document.getElementById('req-ot-fields').style.display = cat === '加班' ? 'block' : 'none';
+  if(cat === '加班' && !document.getElementById('req-ot-date').value) document.getElementById('req-ot-date').value = ymd(new Date());
 }
 
 /* ---------- 內部信件（雙向：管理層⇄員工） ---------- */
@@ -3053,7 +3185,7 @@ let myUnreadMailCount = 0;
 let myMissingDaysCount = 0;
 let myUnconfirmedAnnCount = 0;
 function refreshTodoTabBadge(){
-  updateTabBadge('tab-todo', myMissingDaysCount + myUnconfirmedAnnCount + myUnreadMailCount);
+  updateTabBadge('tab-todo', myMissingDaysCount + myUnconfirmedAnnCount + myUnreadMailCount + (typeof myUnreadCoachCount === 'number' ? myUnreadCoachCount : 0));
 }
 // 只讀「跟我有關」的信：員工只查自己寄的＋寄給自己的（資料庫規則也這樣擋），主管才讀全部
 function loadInternalMails(){
@@ -3197,11 +3329,21 @@ function submitStaffRequest(){
     openResignConfirmModal(dt);
     return;
   }
-  const details = document.getElementById('req-details').value.trim();
+  let details = document.getElementById('req-details').value.trim();
+  const extra = {};
+  if(category === '加班'){
+    const otDate = document.getElementById('req-ot-date').value;
+    const otHours = Number(document.getElementById('req-ot-hours').value);
+    const otChoice = document.getElementById('req-ot-choice').value === 'pay' ? 'pay' : 'comp';
+    if(!otDate){ showToast("請選加班日期"); return; }
+    if(!(otHours > 0 && otHours <= 12) || Math.round(otHours*2) !== otHours*2){ showToast("加班時數請填 0.5～12，以半小時為單位"); return; }
+    Object.assign(extra, { otDate, otHours, otChoice });
+    details = `${otDate} 加班 ${otHours} 小時，${otChoice==='comp'?'換補休':'領加班費'}${details ? '。'+details : ''}`;
+  }
   if(!details){ showToast("請填寫說明"); return; }
   db.collection('staff_requests').add({
     uid: CURRENT_USER.uid, name: CURRENT_USER.name, store: CURRENT_USER.store,
-    category, details, status: 'pending',
+    category, details, status: 'pending', ...extra,
     createdAt: firebase.firestore.FieldValue.serverTimestamp()
   }).then(()=>{ showToast("已送出申請"); document.getElementById('req-details').value=''; })
     .catch(e=> showToast("送出失敗："+e.message));
@@ -3237,9 +3379,10 @@ function loadPendingStaffRequests(){
       staffRequestsCache[doc.id] = d;
       const approveAction = d.category === '補打卡'
         ? `openApproveCheckinModal('${doc.id}')`
+        : d.category === '加班' ? `approveOvertime('${doc.id}')`
         : `setStaffRequestStatus('${doc.id}','approved')`;
       return `<div class="item">
-        <div class="item-head"><strong>${d.name} · ${d.category}</strong></div>
+        <div class="item-head"><strong>${escapeHtml(d.name)} · ${escapeHtml(d.category)}</strong>${d.category==='加班' ? `<span class="badge ${d.otChoice==='pay'?'pending':'approved'}">${d.otChoice==='pay'?'領加班費':'換補休'}</span>` : ''}</div>
         <div class="item-meta">${d.store} · ${escapeHtml(d.details)}</div>
         <div class="item-actions">
           <button class="btn-good btn-sm" onclick="${approveAction}">核准</button>
@@ -3543,16 +3686,8 @@ function updateStaffField(uid, field, value){
 
 /* 依台灣勞基法年資級距計算特休天數 */
 function calcAnnualLeaveDays(hireDateStr){
-  const hire = new Date(hireDateStr);
-  const now = new Date();
-  const years = (now - hire) / (1000*60*60*24*365.25);
-  if(years < 0.5) return 0;
-  if(years < 1) return 3;
-  if(years < 2) return 7;
-  if(years < 3) return 10;
-  if(years < 5) return 14;
-  if(years < 10) return 15;
-  return Math.min(30, 15 + Math.floor(years - 10) + 1);
+  const p = annualLeavePeriod(hireDateStr);
+  return p ? p.days : 0;
 }
 
 function updateStaffRole(uid, role){
@@ -3570,6 +3705,519 @@ function updateStaffStatus(uid, status, name, store){
       });
     }
   });
+}
+
+/* =========================================================
+   第 2 階段（2026-12）：特休／補休餘額、加班換補休、PT 週班表、
+   假表人員表、手機行事曆訂閱、輔導紀錄
+   ========================================================= */
+// 確認視窗：用頁內的 ask()（care/ask.js），萬一還沒載入才退回 confirm
+function askSafe(msg){ return window.ask ? window.ask(msg) : Promise.resolve(confirm(msg)); }
+function ymd(d){ return `${d.getFullYear()}-${String(d.getMonth()+1).padStart(2,'0')}-${String(d.getDate()).padStart(2,'0')}`; }
+function addDaysStr(dateStr, n){ const [y,m,d] = dateStr.split('-').map(Number); return ymd(new Date(y, m-1, d+n)); }
+function addMonthsStr(dateStr, n){
+  const [y,m,d] = dateStr.split('-').map(Number);
+  const dt = new Date(y, m-1+n, d);
+  if(dt.getDate() !== d) dt.setDate(0); // 例如 8/31 + 6 個月 → 2/28
+  return ymd(dt);
+}
+function fmtNum(n){ return String(Math.round(n*100)/100); }
+
+/* ---------- 特休（勞基法第 38 條，週年制） ---------- */
+function annualLeaveByYears(n){
+  if(n < 1) return 0; if(n < 2) return 7; if(n < 3) return 10; if(n < 5) return 14; if(n < 10) return 15;
+  return Math.min(30, 15 + (n - 9)); // 滿 10 年 16 天，之後每年 +1，最多 30 天
+}
+// 回傳今天所在的特休年度：{ start, end(不含), days }
+function annualLeavePeriod(hireDateStr, todayStr){
+  if(!hireDateStr || !/^\d{4}-\d{2}-\d{2}$/.test(hireDateStr)) return null;
+  todayStr = todayStr || ymd(new Date());
+  const six = addMonthsStr(hireDateStr, 6), one = addMonthsStr(hireDateStr, 12);
+  if(todayStr < six) return { start: hireDateStr, end: six, days: 0, notYet: true };
+  if(todayStr < one) return { start: six, end: one, days: 3 };
+  let n = 1;
+  while(addMonthsStr(hireDateStr, 12*(n+1)) <= todayStr) n++;
+  return { start: addMonthsStr(hireDateStr, 12*n), end: addMonthsStr(hireDateStr, 12*(n+1)), days: annualLeaveByYears(n) };
+}
+// 一張假單幾小時：有填 hours（半天、幾小時）就用它，不然每天 8 小時
+function leaveHours(l){ return (typeof l.hours === 'number' && l.hours > 0) ? l.hours : dateDiffInclusive(l.start, l.end) * 8; }
+
+function leaveBalances(hireDate, leaves, compEntries, todayStr){
+  todayStr = todayStr || ymd(new Date());
+  const year = todayStr.slice(0,4);
+  const sum = arr => arr.reduce((s,l)=> s + leaveHours(l), 0);
+  let annual = null;
+  const ap = annualLeavePeriod(hireDate, todayStr);
+  if(ap){
+    const inP = l => l.type === '特休' && l.start >= ap.start && l.start < ap.end;
+    const usedH = sum(leaves.filter(l => inP(l) && l.status === 'approved'));
+    const pendingH = sum(leaves.filter(l => inP(l) && l.status === 'pending'));
+    annual = { ...ap, usedH, pendingH, leftH: ap.days*8 - usedH };
+  }
+  const earnedH = compEntries.filter(c => String(c.date||'').slice(0,4) === year).reduce((s,c)=> s + (Number(c.hours)||0), 0);
+  const inY = l => l.type === '補休' && String(l.start).slice(0,4) === year;
+  const usedH = sum(leaves.filter(l => inY(l) && l.status === 'approved'));
+  const pendingH = sum(leaves.filter(l => inY(l) && l.status === 'pending'));
+  return { annual, comp: { year, earnedH, usedH, pendingH, leftH: earnedH - usedH } };
+}
+async function fetchBalance(uid, hireDate){
+  const [ls, cs] = await Promise.all([
+    db.collection('leave_requests').where('uid','==',uid).get(),
+    db.collection('comp_leave').where('uid','==',uid).get()
+  ]);
+  const comp = cs.docs.map(d=>({ id: d.id, ...d.data() }));
+  return { ...leaveBalances(hireDate, ls.docs.map(d=>d.data()), comp), compEntries: comp };
+}
+
+async function loadMyBalance(){
+  const body = document.getElementById('leave-balance-body');
+  if(!body || !CURRENT_USER) return;
+  try{
+    const b = await fetchBalance(CURRENT_USER.uid, CURRENT_USER.hireDate);
+    myBalance = b;
+    let html = '';
+    if(CURRENT_USER.employType === 'parttime'){
+      html += `<div class="bal-row"><span>特休</span><span class="item-meta">PT 特休依實際工時比例計算，請問主管</span></div>`;
+    } else if(!b.annual){
+      html += `<div class="bal-row"><span>特休</span><span class="item-meta">還沒登記到職日，請主管在「員工管理」填寫</span></div>`;
+    } else if(b.annual.notYet){
+      html += `<div class="bal-row"><span>特休</span><span class="item-meta">到職滿半年（${b.annual.end}）起有 3 天</span></div>`;
+    } else {
+      const a = b.annual;
+      html += `<div class="bal-row"><span>特休（${a.start} ～ ${addDaysStr(a.end,-1)}）<br><span class="item-meta">共 ${a.days} 天，已休 ${fmtNum(a.usedH/8)} 天${a.pendingH ? `，審核中 ${fmtNum(a.pendingH/8)} 天` : ''}</span></span><span>剩 <b>${fmtNum(a.leftH/8)}</b> 天</span></div>`;
+    }
+    const c = b.comp;
+    html += `<div class="bal-row"><span>補休（${c.year} 年）<br><span class="item-meta">加班換來 ${fmtNum(c.earnedH)} 小時，已休 ${fmtNum(c.usedH)} 小時${c.pendingH ? `，審核中 ${fmtNum(c.pendingH)} 小時` : ''}</span></span><span>剩 <b>${fmtNum(c.leftH)}</b> 小時</span></div>`;
+    if(c.leftH > 0) html += `<p class="item-meta" style="margin:4px 0 0;">補休 ${c.year}/12/31 前沒休完的時數，會折成加班費發給你。</p>`;
+    const recent = b.compEntries.slice().sort((x,y)=> String(y.date).localeCompare(String(x.date))).slice(0,5);
+    if(recent.length) html += `<details style="margin-top:6px;"><summary class="item-meta" style="cursor:pointer;">補休明細</summary>${recent.map(e=>`<div class="item-meta">${escapeHtml(e.date||'')}　${e.hours>0?'+':''}${fmtNum(e.hours)} 小時　${escapeHtml(e.reason||'')}</div>`).join('')}</details>`;
+    html += `<p class="item-meta" style="margin:6px 0 0;">要換補休：到「申請專區」選「加班」，主管核准後時數會自動存進來。</p>`;
+    body.innerHTML = html;
+  }catch(e){
+    body.innerHTML = '<div class="empty">讀取失敗：' + escapeHtml(e.message) + '</div>';
+  }
+}
+let myBalance = null;
+
+// 假單時數欄：特休、補休可請半天或幾小時（只限單日）
+function populateLeaveHoursSelects(){
+  const opts = '<option value="">整天（每天 8 小時）</option><option value="4">半天（4 小時）</option>' +
+    [1,2,3,5,6,7].map(h=>`<option value="${h}">${h} 小時</option>`).join('');
+  document.querySelectorAll('.leave-hours-select').forEach(sel=> sel.innerHTML = opts);
+}
+function toggleLeaveHours(prefix){
+  const type = document.getElementById(prefix + '-type').value;
+  const wrap = document.getElementById(prefix + '-hours-wrap');
+  if(!wrap) return;
+  const show = type === '特休' || type === '補休';
+  wrap.style.display = show ? 'block' : 'none';
+  if(!show) document.getElementById(prefix + '-hours').value = '';
+}
+// 回傳時數（數字）、0（整天）、false（輸入有誤）
+function leaveHoursInput(prefix, type, start, end){
+  const el = document.getElementById(prefix + '-hours');
+  if(!el || !(type === '特休' || type === '補休')) return 0;
+  const h = Number(el.value || 0);
+  if(!h) return 0;
+  if(start !== end){ showToast('半天或幾小時的假只能請單日，多天請選「整天」'); return false; }
+  return h;
+}
+// 請特休／補休超過餘額時先問一下（不硬擋，主管可能有特別安排）
+async function checkLeaveBalance(who, type, start, end, hours){
+  if(type !== '特休' && type !== '補休') return true;
+  try{
+    let hire = CURRENT_USER.hireDate;
+    if(who.uid !== CURRENT_USER.uid){ const e = employeesCache.find(x=>x.id===who.uid); hire = e ? e.hireDate : null; }
+    const b = await fetchBalance(who.uid, hire);
+    const want = hours || dateDiffInclusive(start, end) * 8;
+    if(type === '補休'){
+      const left = b.comp.leftH - b.comp.pendingH;
+      if(want > left) return await askSafe(`${who.name} 的補休只剩 ${fmtNum(left)} 小時（扣掉審核中的），這次要請 ${fmtNum(want)} 小時，超過了。\n\n仍要送出嗎？`);
+    } else if(b.annual && !b.annual.notYet){
+      const left = b.annual.leftH - b.annual.pendingH;
+      if(want > left) return await askSafe(`${who.name} 這個特休年度只剩 ${fmtNum(left/8)} 天（扣掉審核中的），這次要請 ${fmtNum(want/8)} 天，超過了。\n\n仍要送出嗎？`);
+    }
+  }catch(e){ /* 讀不到就不擋 */ }
+  return true;
+}
+
+/* ---------- 加班 → 補休（勞基法第 32-1 條） ---------- */
+async function approveOvertime(id){
+  const r = staffRequestsCache[id];
+  if(!r) return;
+  const hours = Number(r.otHours) || 0;
+  const batch = db.batch();
+  batch.update(db.collection('staff_requests').doc(id), { status:'approved', processedBy: CURRENT_USER.name, processedAt: firebase.firestore.FieldValue.serverTimestamp() });
+  if(r.otChoice !== 'pay' && hours > 0){
+    // 文件 ID 固定用申請單 ID，按兩次也只會存一次
+    batch.set(db.collection('comp_leave').doc('ot_' + id), {
+      uid: r.uid, name: r.name, store: r.store, hours, date: r.otDate || ymd(new Date()),
+      reason: `${r.otDate||''} 加班 ${hours} 小時換補休`, source: 'overtime', requestId: id,
+      by: CURRENT_USER.name, createdAt: firebase.firestore.FieldValue.serverTimestamp()
+    });
+  }
+  try{
+    await batch.commit();
+    showToast(r.otChoice === 'pay' ? '已核准（月底算加班費）' : `已核准，${r.name} 補休 +${hours} 小時`);
+  }catch(e){ showToast('核准失敗：' + e.message); }
+}
+async function saveCompAdjust(){
+  const uid = document.getElementById('comp-emp').value;
+  const e = employeesCache.find(x=>x.id===uid);
+  const date = document.getElementById('comp-date').value || ymd(new Date());
+  const hours = Number(document.getElementById('comp-hours').value);
+  const reason = document.getElementById('comp-reason').value.trim();
+  if(!e){ showToast('請選員工'); return; }
+  if(!hours || Math.abs(hours) > 200){ showToast('請填時數（例如 4 或 -4）'); return; }
+  if(!reason){ showToast('請寫原因'); return; }
+  try{
+    await db.collection('comp_leave').add({ uid, name: e.name, store: e.store, hours, date, reason, source: 'adjust', by: CURRENT_USER.name, createdAt: firebase.firestore.FieldValue.serverTimestamp() });
+    showToast(`已${hours>0?'加':'扣'} ${e.name} 補休 ${Math.abs(hours)} 小時`);
+    document.getElementById('comp-hours').value = ''; document.getElementById('comp-reason').value = '';
+    if(document.getElementById('balance-overview').innerHTML) loadBalanceOverview();
+    if(uid === CURRENT_USER.uid) loadMyBalance();
+  }catch(err){ showToast('儲存失敗：' + err.message); }
+}
+async function loadBalanceOverview(){
+  const box = document.getElementById('balance-overview');
+  box.innerHTML = '<div class="empty">計算中…</div>';
+  try{
+    const [ls, cs] = await Promise.all([
+      db.collection('leave_requests').where('type','in',['特休','補休']).get(),
+      db.collection('comp_leave').get()
+    ]);
+    const leaves = ls.docs.map(d=>d.data()), comp = cs.docs.map(d=>d.data());
+    const active = employeesCache.filter(e => (e.status||'在職') === '在職');
+    if(!active.length){ box.innerHTML = '<div class="empty">沒有在職員工</div>'; return; }
+    box.innerHTML = `<div class="ppl-wrap"><table class="shift-table"><tr><th>員工</th><th>特休剩</th><th>補休剩</th></tr>` + active.map(e=>{
+      const b = leaveBalances(e.hireDate, leaves.filter(l=>l.uid===e.id), comp.filter(c=>c.uid===e.id));
+      const pt = (e.employType||'fulltime') === 'parttime';
+      const a = pt ? 'PT 另計' : !b.annual ? '沒填到職日' : b.annual.notYet ? '未滿半年' : `${fmtNum(b.annual.leftH/8)} / ${b.annual.days} 天`;
+      return `<tr><td class="name">${escapeHtml(e.name)}<div class="item-meta" style="font-weight:400;">${escapeHtml(e.store||'')}</div></td><td>${a}</td><td>${fmtNum(b.comp.leftH)} 小時</td></tr>`;
+    }).join('') + '</table></div>';
+  }catch(e){ box.innerHTML = '<div class="empty">讀取失敗：' + escapeHtml(e.message) + '</div>'; }
+}
+function populateEmpSelect(id){
+  const sel = document.getElementById(id);
+  if(!sel) return;
+  const cur = sel.value;
+  const active = employeesCache.filter(e => (e.status||'在職') === '在職');
+  sel.innerHTML = '<option value="">請選擇</option>' + active.map(e=>`<option value="${e.id}">${escapeHtml(e.name)}（${escapeHtml(e.store||'')}）</option>`).join('');
+  if(active.some(e=>e.id===cur)) sel.value = cur;
+}
+
+/* ---------- 假表：人員 × 日期 ---------- */
+let calMode = 'month';
+function setCalMode(m){
+  calMode = m;
+  document.getElementById('cal-mode-month').classList.toggle('active', m==='month');
+  document.getElementById('cal-mode-people').classList.toggle('active', m==='people');
+  renderLeaveCalendar(calApprovedLeavesCache);
+}
+function leaveTypeStyle(type){
+  const t = LEAVE_TYPES.find(x=>x.v===type) || { bg:'#f3f4f6', fg:'#4b5563', short: type };
+  return `background:${t.bg};color:${t.fg};`;
+}
+function renderLeavePeopleTable(approvedLeaves){
+  const year = calViewDate.getFullYear(), month = calViewDate.getMonth();
+  document.getElementById('cal-month-label').textContent = `${year}年${month+1}月`;
+  const days = new Date(year, month+1, 0).getDate();
+  const ds = d => `${year}-${String(month+1).padStart(2,'0')}-${String(d).padStart(2,'0')}`;
+  const mStart = ds(1), mEnd = ds(days);
+  const inMonth = approvedLeaves.filter(l => l.start <= mEnd && l.end >= mStart && (viewStore === '全部' || l.store === viewStore));
+  // 列：主管看全部在職員工；員工看這個月有休假的人
+  const rows = new Map();
+  if(isManager(CURRENT_USER.role)) employeesCache.filter(e => (e.status||'在職') === '在職' && (viewStore === '全部' || e.store === viewStore)).forEach(e=> rows.set(e.id, e.name));
+  inMonth.forEach(l=>{ if(!rows.has(l.uid)) rows.set(l.uid, l.name); });
+  const dow = ['日','一','二','三','四','五','六'];
+  let html = '<div class="ppl-wrap"><table class="ppl-table"><tr><th class="name">姓名</th>';
+  for(let d=1; d<=days; d++){
+    const w = new Date(year, month, d).getDay();
+    const closed = typhoonCache.some(t => t.date === ds(d) && (viewStore==='全部' || t.store===viewStore));
+    html += `<th class="${(w===0||w===6)?'we':''} ${closed?'closed':''}" onclick="openDayEditor('${ds(d)}')" style="cursor:pointer;">${d}<br>${dow[w]}</th>`;
+  }
+  html += '</tr>';
+  if(!rows.size) html += `<tr><td class="name">—</td><td colspan="${days}" class="item-meta">這個月沒有休假</td></tr>`;
+  rows.forEach((name, uid)=>{
+    html += `<tr><td class="name">${escapeHtml(name)}</td>`;
+    for(let d=1; d<=days; d++){
+      const l = inMonth.find(x => x.uid === uid && x.start <= ds(d) && ds(d) <= x.end);
+      const closed = typhoonCache.some(t => t.date === ds(d) && (viewStore==='全部' || t.store===viewStore));
+      html += `<td class="${closed?'closed':''}" onclick="openDayEditor('${ds(d)}')" style="cursor:pointer;">${l ? `<span class="lt" style="${leaveTypeStyle(l.type)}" title="${escapeHtml(l.type)}">${LEAVE_TYPE_SHORT[l.type]||'?'}${l.hours?'½':''}</span>` : ''}</td>`;
+    }
+    html += '</tr>';
+  });
+  html += '</table></div>';
+  html += '<div style="margin-top:8px;display:flex;flex-wrap:wrap;gap:6px;font-size:11px;">' + LEAVE_TYPES.map(t=>`<span class="lt" style="${leaveTypeStyle(t.v)}">${t.short} ${t.v==='排休調整'?'休假':t.v}</span>`).join('') + '<span class="lt" style="background:#fee2e2;color:var(--bad);">紅底＝公休</span><span class="item-meta">½＝半天或幾小時</span></div>';
+  html += '<p style="font-size:11px;color:var(--ink-soft);margin-top:6px;">手機可以左右滑；點任一天可以排假。想存圖傳 LINE 群組，直接截圖就好。</p>';
+  document.getElementById('leave-calendar').innerHTML = html;
+}
+
+/* ---------- PT 週班表（shifts：文件 ID = uid_日期，一人一天一班） ---------- */
+let shiftWeekStart = mondayOf(new Date());
+let weekShifts = {};       // 主管：這週所有班 { 'uid_date': shift }
+let myShifts = [];         // PT 本人：自己所有的班
+let shiftTemplates = [{ name:'早班', start:'10:30', end:'16:00' }, { name:'晚班', start:'16:00', end:'22:00' }, { name:'全班', start:'10:30', end:'22:00' }];
+function mondayOf(d){ const x = new Date(d.getFullYear(), d.getMonth(), d.getDate()); x.setDate(x.getDate() - ((x.getDay()+6)%7)); return x; }
+function shiftHours(s){ const [a,b] = [s.start, s.end].map(t=>{ const [h,m] = t.split(':').map(Number); return h*60+m; }); return Math.max(0, (b-a)/60); }
+function changeShiftWeek(delta){ shiftWeekStart = new Date(shiftWeekStart.getFullYear(), shiftWeekStart.getMonth(), shiftWeekStart.getDate() + 7*delta); renderShiftTable(); }
+function weekDates(){ return Array.from({length:7}, (_,i)=> ymd(new Date(shiftWeekStart.getFullYear(), shiftWeekStart.getMonth(), shiftWeekStart.getDate()+i))); }
+function ptEmployees(){
+  return employeesCache.filter(e => (e.status||'在職') === '在職' && (e.employType||'fulltime') === 'parttime' && (viewStore === '全部' || e.store === viewStore));
+}
+async function loadMyShifts(){
+  if(!CURRENT_USER || CURRENT_USER.employType !== 'parttime'){ missedCheckLoaded.shift = true; return; }
+  try{
+    const snap = await db.collection('shifts').where('uid','==',CURRENT_USER.uid).get();
+    myShifts = snap.docs.map(d=>d.data());
+  }catch(e){ myShifts = []; }
+  markMissedCheckLoaded('shift');
+  if(!isManager(CURRENT_USER.role)) renderShiftTable();
+}
+async function renderShiftTable(){
+  const box = document.getElementById('shift-table');
+  if(!box || !CURRENT_USER) return;
+  const dates = weekDates();
+  document.getElementById('shift-week-label').textContent = `${dates[0].slice(5).replace('-','/')} ～ ${dates[6].slice(5).replace('-','/')}`;
+  const mgr = isManager(CURRENT_USER.role);
+  let people, shiftOf;
+  if(mgr){
+    people = ptEmployees().map(e=>({ id:e.id, name:e.name, store:e.store }));
+    try{
+      const snap = await db.collection('shifts').where('date','>=',dates[0]).where('date','<=',dates[6]).get();
+      weekShifts = {};
+      snap.forEach(doc=>{ weekShifts[doc.id] = doc.data(); });
+    }catch(e){ box.innerHTML = '<div class="empty">讀取失敗：' + escapeHtml(e.message) + '</div>'; return; }
+    shiftOf = (uid, date) => weekShifts[`${uid}_${date}`];
+  } else {
+    people = [{ id: CURRENT_USER.uid, name: CURRENT_USER.name }];
+    shiftOf = (uid, date) => myShifts.find(s => s.date === date);
+  }
+  if(!people.length){ box.innerHTML = '<div class="empty">目前沒有 PT 員工。到「員工管理」把員工類型改成「PT／貼班」，就會出現在這裡。</div>'; return; }
+  const dow = ['一','二','三','四','五','六','日'];
+  let html = '<table class="shift-table"><tr><th>員工</th>' + dates.map((d,i)=>`<th class="${i>=5?'we':''}">${dow[i]}<br>${d.slice(5).replace('-','/')}</th>`).join('') + '<th>時數</th></tr>';
+  people.forEach(p=>{
+    let total = 0;
+    html += `<tr><td class="name">${escapeHtml(p.name)}</td>`;
+    dates.forEach(d=>{
+      const s = shiftOf(p.id, d);
+      if(s) total += shiftHours(s);
+      html += `<td class="${mgr?'cell':''}" ${mgr ? `onclick="openShiftModal('${p.id}','${d}')"` : ''}>${s ? `<span class="shift-chip">${s.start}<br>${s.end}</span>` : (mgr ? '<span class="item-meta">＋</span>' : '')}</td>`;
+    });
+    html += `<td>${fmtNum(total)}</td></tr>`;
+  });
+  html += '</table>';
+  box.innerHTML = html;
+}
+function openShiftModal(uid, date){
+  const e = employeesCache.find(x=>x.id===uid);
+  const s = weekShifts[`${uid}_${date}`];
+  document.getElementById('shift-uid').value = uid;
+  document.getElementById('shift-date').value = date;
+  document.getElementById('shift-modal-title').textContent = `${e ? e.name : ''} · ${date}`;
+  document.getElementById('shift-start').value = s ? s.start : (shiftTemplates[0]||{}).start || '';
+  document.getElementById('shift-end').value = s ? s.end : (shiftTemplates[0]||{}).end || '';
+  document.getElementById('shift-del-btn').style.display = s ? 'block' : 'none';
+  document.getElementById('shift-template-btns').innerHTML = shiftTemplates.map((t,i)=>`<button class="btn-ghost btn-sm" onclick="applyShiftTemplate(${i})">${escapeHtml(t.name)} ${t.start}-${t.end}</button>`).join('');
+  document.getElementById('modal-shift').classList.add('active');
+}
+function applyShiftTemplate(i){ const t = shiftTemplates[i]; if(!t) return; document.getElementById('shift-start').value = t.start; document.getElementById('shift-end').value = t.end; }
+async function saveShift(){
+  const uid = document.getElementById('shift-uid').value, date = document.getElementById('shift-date').value;
+  const start = document.getElementById('shift-start').value, end = document.getElementById('shift-end').value;
+  const e = employeesCache.find(x=>x.id===uid);
+  if(!e || !start || !end){ showToast('請填上下班時間'); return; }
+  if(end <= start){ showToast('下班時間要晚於上班時間'); return; }
+  try{
+    await db.collection('shifts').doc(`${uid}_${date}`).set({ uid, name: e.name, store: e.store, date, start, end, by: CURRENT_USER.name, updatedAt: firebase.firestore.FieldValue.serverTimestamp() });
+    closeModal('modal-shift'); showToast('已排班'); renderShiftTable();
+  }catch(err){ showToast('儲存失敗：' + err.message); }
+}
+async function deleteShift(){
+  const uid = document.getElementById('shift-uid').value, date = document.getElementById('shift-date').value;
+  try{ await db.collection('shifts').doc(`${uid}_${date}`).delete(); closeModal('modal-shift'); showToast('已刪除這天的班'); renderShiftTable(); }
+  catch(err){ showToast('刪除失敗：' + err.message); }
+}
+async function copyLastWeekShifts(){
+  const dates = weekDates();
+  const prev = dates.map(d => addDaysStr(d, -7));
+  const people = new Set(ptEmployees().map(e=>e.id));
+  try{
+    const snap = await db.collection('shifts').where('date','>=',prev[0]).where('date','<=',prev[6]).get();
+    const batch = db.batch(); let n = 0;
+    snap.forEach(doc=>{
+      const s = doc.data();
+      if(!people.has(s.uid)) return;
+      const nd = addDaysStr(s.date, 7);
+      if(weekShifts[`${s.uid}_${nd}`]) return; // 這週已經排的不蓋掉
+      batch.set(db.collection('shifts').doc(`${s.uid}_${nd}`), { uid: s.uid, name: s.name, store: s.store, date: nd, start: s.start, end: s.end, by: CURRENT_USER.name, updatedAt: firebase.firestore.FieldValue.serverTimestamp() });
+      n++;
+    });
+    if(!n){ showToast('上週沒有可以複製的班（或這週都排好了）'); return; }
+    await batch.commit();
+    showToast(`已複製 ${n} 個班`); renderShiftTable();
+  }catch(err){ showToast('複製失敗：' + err.message); }
+}
+async function loadShiftTemplates(){
+  try{
+    const doc = await db.collection('store_settings').doc('shift_templates').get();
+    if(doc.exists && Array.isArray(doc.data().list) && doc.data().list.length) shiftTemplates = doc.data().list;
+  }catch(e){}
+  const ta = document.getElementById('shift-templates');
+  if(ta) ta.value = shiftTemplates.map(t=>`${t.name} ${t.start}-${t.end}`).join('\n');
+}
+async function saveShiftTemplates(){
+  const list = [];
+  for(const line of document.getElementById('shift-templates').value.split('\n')){
+    const m = line.trim().match(/^(.+?)\s+(\d{1,2}:\d{2})\s*[-~～－]\s*(\d{1,2}:\d{2})$/);
+    if(!line.trim()) continue;
+    if(!m){ showToast('看不懂這行：' + line.trim()); return; }
+    const pad = t => t.length === 4 ? '0' + t : t;
+    if(pad(m[3]) <= pad(m[2])){ showToast('下班要晚於上班：' + line.trim()); return; }
+    list.push({ name: m[1].slice(0,10), start: pad(m[2]), end: pad(m[3]) });
+  }
+  if(!list.length){ showToast('至少要有一個班別'); return; }
+  try{ await db.collection('store_settings').doc('shift_templates').set({ list: list.slice(0,10) }); shiftTemplates = list.slice(0,10); showToast('已儲存常用班別'); }
+  catch(err){ showToast('儲存失敗：' + err.message); }
+}
+// PT 未打卡：只看本月有排班、已經過去的日子
+function computePTMissingDays(uid, store, attendRecords, shifts){
+  const todayStr = ymd(new Date()), monthStart = todayStr.slice(0,8) + '01';
+  const missing = [];
+  shifts.filter(s => s.date >= monthStart && s.date < todayStr).sort((a,b)=> a.date < b.date ? -1 : 1).forEach(s=>{
+    const same = r => ymd(r.time) === s.date;
+    const hasIn = attendRecords.some(r => r.type==='in' && same(r)), hasOut = attendRecords.some(r => r.type==='out' && same(r));
+    if(hasIn && hasOut) return;
+    if(typhoonCache.some(t => t.date === s.date && t.store === store)) return;
+    if(Object.values(leaveDocsCache).some(l => l.uid === uid && l.status === 'approved' && l.start <= s.date && s.date <= l.end)) return;
+    missing.push({ date: s.date, missingIn: !hasIn, missingOut: !hasOut });
+  });
+  return missing;
+}
+// PT 可計薪工時：打卡為準；早於排班開始的部分從排班開始算；每天以 15 分鐘為單位
+function ptPayableHours(days, shiftByDate){
+  let minutes = 0;
+  days.forEach(d=>{
+    if(!d.in || !d.out || d.out <= d.in) return;
+    let start = d.in;
+    const s = shiftByDate[d.date];
+    if(s){ const ss = new Date(`${d.date}T${s.start}:00`); if(start < ss) start = ss; }
+    const m = Math.floor((d.out - start) / 60000 / 15) * 15;
+    if(m > 0) minutes += m;
+  });
+  return Math.round(minutes / 60 * 100) / 100;
+}
+
+/* ---------- 手機行事曆訂閱（GAS 產生 .ics；網址裡的亂碼存在 private_settings/ics，只有主管讀得到） ---------- */
+function icsUrl(key){ return `${GAS_URL}?action=staffIcs&k=${key}`; }
+async function loadIcsSettings(){
+  const box = document.getElementById('ics-status');
+  if(!box) return;
+  let key = null;
+  try{ const doc = await db.collection('private_settings').doc('ics').get(); if(doc.exists) key = doc.data().key || null; }
+  catch(e){ box.innerHTML = '<div class="empty">讀取失敗：' + escapeHtml(e.message) + '</div>'; return; }
+  if(!key){
+    box.innerHTML = `<button class="btn-primary btn-block" onclick="makeIcsLink(false)">產生我的訂閱連結</button>`;
+    return;
+  }
+  const https = icsUrl(key), webcal = https.replace(/^https:/, 'webcal:');
+  box.innerHTML = `
+    <a class="btn-primary btn-block" style="display:block;text-align:center;text-decoration:none;padding:10px;border-radius:8px;" href="${webcal}">📅 在這支 iPhone 加入行事曆</a>
+    <p class="item-meta" style="margin:8px 0 4px;">按上面的按鈕 → 出現「訂閱行事曆」→ 按「訂閱」→「加入」就好。<br>
+    用別台手機或電腦：複製下面的連結，iPhone 到「設定 → App → 行事曆 → 行事曆帳號 → 加入帳號 → 其他 → 加入已訂閱的行事曆」貼上；Google 日曆在電腦版「其他日曆 ＋ → 加入網址」。</p>
+    <input readonly value="${https}" onclick="this.select()" style="font-size:12px;">
+    <div class="rowline" style="margin-top:6px;">
+      <button class="btn-ghost" onclick="copyIcsLink()">複製連結</button>
+      <button class="btn-bad" onclick="makeIcsLink(true)">換新連結（舊的失效）</button>
+    </div>
+    <p class="item-meta" style="margin-top:6px;">內容只有「姓名＋假別」和 PT 班表，沒有電話、薪資。連結外流時按「換新連結」。</p>`;
+  window.__icsHttps = https;
+}
+function copyIcsLink(){
+  const u = window.__icsHttps; if(!u) return;
+  (navigator.clipboard ? navigator.clipboard.writeText(u) : Promise.reject()).then(()=>showToast('已複製'), ()=>showToast('請長按連結自己複製'));
+}
+async function makeIcsLink(renew){
+  if(renew && !(await askSafe('換新連結後，已經訂閱的手機會看不到假表，要重新訂閱一次。確定要換嗎？'))) return;
+  const key = Array.from(crypto.getRandomValues(new Uint8Array(20))).map(b=>b.toString(16).padStart(2,'0')).join('');
+  try{
+    await db.collection('private_settings').doc('ics').set({ key, by: CURRENT_USER.name, updatedAt: firebase.firestore.FieldValue.serverTimestamp() });
+    showToast(renew ? '已換新連結' : '已產生連結'); loadIcsSettings();
+  }catch(e){ showToast('產生失敗：' + e.message); }
+}
+
+/* ---------- 輔導紀錄（coaching_records） ---------- */
+async function loadCoachRecords(){
+  const uid = document.getElementById('coach-emp').value;
+  const box = document.getElementById('coach-list');
+  if(!document.getElementById('coach-date').value) document.getElementById('coach-date').value = ymd(new Date());
+  if(!uid){ box.innerHTML = '<div class="empty">請選擇員工</div>'; return; }
+  box.innerHTML = '<div class="empty">載入中…</div>';
+  try{
+    const snap = await db.collection('coaching_records').where('uid','==',uid).get();
+    const recs = snap.docs.map(d=>({ id: d.id, ...d.data() })).sort((a,b)=> String(b.date).localeCompare(String(a.date)));
+    if(!recs.length){ box.innerHTML = '<div class="empty">還沒有紀錄</div>'; return; }
+    box.innerHTML = recs.map(r=>{
+      const seen = r.shared ? (r.staffReadAt ? `<span class="badge read">員工已讀 ${r.staffReadAt.toDate().toLocaleDateString('zh-TW')}</span>` : '<span class="badge unread">員工未讀</span>') : '<span class="badge read">只有主管看得到</span>';
+      return `<div class="item" style="cursor:default;">
+        <div class="item-head"><strong>${escapeHtml(r.date)} · ${escapeHtml(r.kind)} · ${escapeHtml(r.title||'')}</strong>${seen}</div>
+        <div class="item-body" style="white-space:pre-wrap;">${escapeHtml(r.content)}</div>
+        <div class="item-meta">${r.deadline ? '改善期限 ' + escapeHtml(r.deadline) + '　' : ''}記錄人 ${escapeHtml(r.by||'')}</div>
+        <div class="item-actions">
+          <button class="btn-ghost btn-sm" onclick="toggleCoachShared('${r.id}', ${!r.shared})">${r.shared ? '改成只有主管看' : '給員工看'}</button>
+          <button class="btn-bad btn-sm" onclick="deleteCoachRecord('${r.id}')">刪除</button>
+        </div></div>`;
+    }).join('');
+  }catch(e){ box.innerHTML = '<div class="empty">讀取失敗：' + escapeHtml(e.message) + '</div>'; }
+}
+async function saveCoachRecord(){
+  const uid = document.getElementById('coach-emp').value;
+  const e = employeesCache.find(x=>x.id===uid);
+  const date = document.getElementById('coach-date').value, kind = document.getElementById('coach-kind').value;
+  const title = document.getElementById('coach-title').value.trim(), content = document.getElementById('coach-content').value.trim();
+  const deadline = document.getElementById('coach-deadline').value, shared = document.getElementById('coach-shared').checked;
+  if(!e){ showToast('請先選員工'); return; }
+  if(!date || !title || !content){ showToast('日期、事由、內容都要填'); return; }
+  try{
+    await db.collection('coaching_records').add({ uid, name: e.name, store: e.store, date, kind, title: title.slice(0,60), content: content.slice(0,3000),
+      deadline: deadline || '', shared, by: CURRENT_USER.name, byUid: CURRENT_USER.uid, createdAt: firebase.firestore.FieldValue.serverTimestamp() });
+    showToast('已儲存');
+    ['coach-title','coach-content','coach-deadline'].forEach(id=> document.getElementById(id).value = '');
+    document.getElementById('coach-shared').checked = false;
+    loadCoachRecords();
+  }catch(err){ showToast('儲存失敗：' + err.message); }
+}
+async function toggleCoachShared(id, shared){
+  try{ await db.collection('coaching_records').doc(id).update({ shared }); loadCoachRecords(); }
+  catch(err){ showToast('更新失敗：' + err.message); }
+}
+async function deleteCoachRecord(id){
+  if(!(await askSafe('確定刪除這筆輔導紀錄？刪除後無法復原。'))) return;
+  try{ await db.collection('coaching_records').doc(id).delete(); showToast('已刪除'); loadCoachRecords(); }
+  catch(err){ showToast('刪除失敗：' + err.message); }
+}
+function loadMyCoachRecords(){
+  db.collection('coaching_records').where('uid','==',CURRENT_USER.uid).where('shared','==',true).onSnapshot(snap=>{
+    const card = document.getElementById('my-coach-card'), list = document.getElementById('my-coach-list');
+    const recs = snap.docs.map(d=>({ id: d.id, ...d.data() })).sort((a,b)=> String(b.date).localeCompare(String(a.date)));
+    const unread = recs.filter(r => !r.staffReadAt);
+    // 待辦只放還沒讀的；讀過的收在「看過的紀錄」
+    card.style.display = recs.length ? 'block' : 'none';
+    list.innerHTML = recs.map(r=>`<div class="item" style="cursor:default;">
+        <div class="item-head"><strong>${escapeHtml(r.date)} · ${escapeHtml(r.kind)} · ${escapeHtml(r.title||'')}</strong>${r.staffReadAt ? '<span class="badge read">已讀</span>' : '<span class="badge unread">未讀</span>'}</div>
+        <div class="item-body" style="white-space:pre-wrap;">${escapeHtml(r.content)}</div>
+        <div class="item-meta">${r.deadline ? '改善期限 ' + escapeHtml(r.deadline) + '　' : ''}主管 ${escapeHtml(r.by||'')}</div>
+        ${r.staffReadAt ? '' : `<div class="item-actions"><button class="btn-good btn-sm" onclick="ackCoachRecord('${r.id}')">我看過了</button></div>`}
+      </div>`).join('');
+    myUnreadCoachCount = unread.length;
+    refreshTodoTabBadge();
+    updateMyTodoEmptyState();
+  }, ()=>{});
+}
+let myUnreadCoachCount = 0;
+async function ackCoachRecord(id){
+  try{ await db.collection('coaching_records').doc(id).update({ staffReadAt: firebase.firestore.FieldValue.serverTimestamp() }); showToast('已記錄已讀'); }
+  catch(err){ showToast('失敗：' + err.message); }
 }
 
 /* ---------- 共用工具 ---------- */
