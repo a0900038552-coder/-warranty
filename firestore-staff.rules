@@ -4,7 +4,7 @@ rules_version = '2';
 //
 // 重點：權限不能只靠畫面，要在這裡擋。
 // - 自己註冊的帳號只能建立「待審核、一般員工」的資料，主管核准（狀態改在職）前什麼都讀不到
-// - 員工資料（含身分證、底薪）、薪資只有店長／區經理看得到
+// - 員工資料（含身分證、底薪）只有店長／區經理看得到；薪資單員工只看得到自己已結算的
 // - 打卡時間一律是伺服器時間；補打卡只有主管能寫；不在店內 WiFi／店附近的「異常打卡」原因最多 200 字
 // - 角色、狀態、底薪只有主管能改
 service cloud.firestore {
@@ -32,9 +32,14 @@ service cloud.firestore {
       allow update, delete: if isManager();
     }
 
-    // ── 薪資：只有主管 ──
+    // ── 薪資：主管全部；員工只看得到「自己的、已結算的」薪資單，只能記錄已讀 ──
     match /salary_records/{id} {
-      allow read, write: if isManager();
+      allow read: if isManager()
+        || (isActive() && resource.data.uid == request.auth.uid && resource.data.get('status', '') == 'final');
+      allow create, delete: if isManager();
+      allow update: if isManager()
+        || (isActive() && resource.data.uid == request.auth.uid && resource.data.get('status', '') == 'final'
+            && onlyChanged(['staffReadAt']) && newData().staffReadAt == request.time);
     }
 
     // ── 打卡：員工只能打自己的卡、時間一定是伺服器現在時間；補打卡（自訂時間）只有主管 ──
@@ -120,7 +125,7 @@ service cloud.firestore {
       allow delete: if isManager();
     }
 
-    // ── 只有主管能看的設定（手機行事曆訂閱連結的亂碼）──
+    // ── 只有主管能看的設定（手機行事曆訂閱連結的亂碼、職級表 grade_table）──
     match /private_settings/{id} {
       allow read, write: if isManager();
     }
