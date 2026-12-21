@@ -127,6 +127,7 @@ GAS `backupFirestore()` 每月 1 號 03:00 把資料表備份到 Google Drive。
   - `store_settings/shift_templates` — 常用班別 `list: [{name,start,end}]`
   - `coaching_records` — 輔導紀錄：`uid`、`name`、`store`、`date`、`kind`（輔導／口頭提醒／書面警告／表揚／其他）、`title`、`content`（≤3000 字）、`deadline`、`shared`（給員工看）、`staffReadAt`、`by`、`byUid`、`createdAt`。主管看全部；`shared: true` 的本人看得到、只能按已讀
   - `resignation_requests` — 離職申請：`uid`、`name`、`store`、`requestedDate`（最後上班日）、`status`（pending／approved／rejected）、`type`（`self` 自請／`dismissed` 區經理直接設離職）、`form`（離職申請表，全部選填：`reason`、`detail`、`handover`、`returnItems`、`phone`、`email`、`docs`、`suggest`）、`processedBy`、`processedAt`。員工送出後不能改、不能撤回；只有區經理能核准／駁回
+  - `employees.ptPayMode`（PT 計薪方式：`hourly` 時薪＝打卡時數 × `hourlyRate`；`daily` 約定日薪＝有上下班打卡的天數 × `dailyRate`）、`dailyHours`（約定每天工時，檢查最低工資與算加班時薪用）。`salary_records` 會記 `ptPayMode`、`ptWorkDays`
   - `employees.departedAt`（最後上班日）、`departReqId`（離職申請單 ID）、`departPdfAt`（最後一次產生離職 PDF）。`status: '離職'` 只能由區經理設定，設了就不能改回（封存），離職員工只剩「下載離職檔案 PDF」
   - `private_settings/ics` — 手機行事曆訂閱網址的亂碼 `key`（只有主管讀寫；GAS `staffIcs_` 用它驗證）
   - `private_settings/grade_table` — 職級表 `levels: { 等級名: { base, allowance, tech, rule } }`（只有主管）；員工資料選等級會把合計＋`employees.payAdjust` 填進 `baseSalary`
