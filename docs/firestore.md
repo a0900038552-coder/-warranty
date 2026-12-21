@@ -1,7 +1,7 @@
 # 資料表（Firestore）
 
 > 改了資料結構一定要同步更新這份。日期欄位一律 `YYYY-MM-DD` 字串；時間戳一律 ISO 字串；金額多半存成字串（使用者打什麼就存什麼，計算時才轉數字）。
-> 「誰寫」：網頁 = 員工登入後在瀏覽器寫入；GAS = `care/line-webhook.gs` 用機器人帳號（GAS 指令碼屬性 `BOT_EMAIL`，2026-12 起改用自己網域 `linebot@gmfix.com.tw`；舊的 `linebot@grandmasterfix.com.tw` 網域不是自己的，忘記密碼信會寄到別人那裡）經 REST API 寫入。
+> 「誰寫」：網頁 = 員工登入後在瀏覽器寫入；GAS = `care/line-webhook.gs` 用機器人帳號（GAS 指令碼屬性 `BOT_EMAIL`，2026-12 起改用自己網域 `linebot@gmfix.com.tw`；舊的 `linebot@grandmasterfix.com.tw` 網域不是自己的，2026-12-21 已在 Firebase 停用並移出白名單）經 REST API 寫入。
 
 ## 專案 `care-warranty`（主力）
 
