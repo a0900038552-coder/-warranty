@@ -97,6 +97,7 @@ function doGet(e) {
   if (p.action === 'basicIds') return json_({ nanzi: basicId_('nanzi'), dexian: basicId_('dexian') });
   if (p.action === 'orderView') return json_(orderView_(String(p.k || '')));
   if (p.action === 'ics') return visitIcs_(String(p.k || ''));
+  if (p.action === 'staffIcs') return staffIcs_(String(p.k || ''));   // 員工系統：手機行事曆訂閱（假表、公休、PT 班表）
   if (p.action === 'prices') return json_(pricesPublic_(String(p.store || '')));   // 官網維修查價（10 分鐘快取）
   if (p.action === 'buyback') return json_(buybackPublic_());   // 中古機收購估價頁 sell/（10 分鐘快取）
   if (p.action === 'showcase') return ContentService.createTextOutput(showcasePublic_()).setMimeType(ContentService.MimeType.JSON);
@@ -3340,6 +3341,8 @@ function staffDigestText_(preview) {
   var closed = staffQuery_('typhoon_days', staffEq_('date', today), 20).map(function (t) { return t.store; });
   var pendingReq = staffQuery_('staff_requests', staffEq_('status', 'pending'), 100);
   var mails = staffQuery_('internal_mails', staffEq_('status', 'unread'), 100).filter(function (m) { return m.direction === 'to_management'; });
+  var shifts = staffQuery_('shifts', staffEq_('date', today), 100);
+  var nowHM = Utilities.formatDate(now, tz, 'HH:mm');
 
   var onLeave = {};
   leaves.forEach(function (l) { if (l.status === 'approved' && l.start <= today && today <= l.end) onLeave[l.uid] = l.type === '排休調整' ? '休假' : l.type; });
@@ -3347,24 +3350,81 @@ function staffDigestText_(preview) {
 
   var noIn = [], noOut = [], abnormal = [];
   emps.forEach(function (e) {
-    if ((e.employType || 'fulltime') === 'parttime') return;            // PT 之後看排班表
-    if ((e.weeklyOff || []).indexOf(dow) >= 0 || onLeave[e._id] || closed.indexOf(e.store) >= 0) return;
+    var pt = (e.employType || 'fulltime') === 'parttime';
+    var sh = pt ? shifts.filter(function (s) { return s.uid === e._id; })[0] : null;
+    if (pt && !sh) return;                                              // PT 只看今天有排班的
+    if ((!pt && (e.weeklyOff || []).indexOf(dow) >= 0) || onLeave[e._id] || closed.indexOf(e.store) >= 0) return;
     var mine = att.filter(function (a) { return a.uid === e._id; });
     var hasIn = mine.some(function (a) { return a.type === 'in'; }), hasOut = mine.some(function (a) { return a.type === 'out'; });
-    if (!hasIn) noIn.push(e.name + '（' + e.store + '）');
-    else if (evening && !hasOut) noOut.push(e.name + '（' + e.store + '）');
+    var label = e.name + '（' + e.store + (sh ? ' PT ' + sh.start + '-' + sh.end : '') + '）';
+    if (!hasIn && (!sh || sh.start <= nowHM)) noIn.push(label);
+    else if (hasIn && !hasOut && (sh ? sh.end <= nowHM : evening)) noOut.push(label);
   });
   att.forEach(function (a) { if (a.abnormal) abnormal.push(a.name + ' ' + (a.type === 'in' ? '上班' : '下班') + '：' + String(a.abnormalReason || '').slice(0, 40)); });
 
   var lines = ['📋 員工系統 ' + Utilities.formatDate(now, tz, 'M/d') + (evening ? ' 晚間' : ' 中午') + '彙整'];
   lines.push(noIn.length ? '\n⏰ 還沒打上班卡（' + noIn.length + '）\n' + noIn.join('、') : '\n✅ 今天該上班的人都打上班卡了');
-  if (evening && noOut.length) lines.push('\n🌙 還沒打下班卡（' + noOut.length + '）\n' + noOut.join('、'));
+  if (noOut.length) lines.push('\n🌙 還沒打下班卡（' + noOut.length + '）\n' + noOut.join('、'));
   if (abnormal.length) lines.push('\n⚠ 異常打卡（不在店內 WiFi／店附近）\n' + abnormal.join('\n'));
   if (pendingLeaves.length) lines.push('\n🗓 待審假單 ' + pendingLeaves.length + ' 張：' + pendingLeaves.slice(0, 8).map(function (l) { return l.name + ' ' + l.type + ' ' + l.start.slice(5); }).join('、'));
   if (pendingReq.length) lines.push('\n📋 待審申請（補打卡等）' + pendingReq.length + ' 件');
   if (mails.length) lines.push('\n✉️ 員工反映未讀 ' + mails.length + ' 封：' + mails.slice(0, 5).map(function (m) { return m.senderName + '「' + String(m.title || '').slice(0, 15) + '」'; }).join('、'));
   lines.push('\n打開員工系統：' + STAFF_URL);
   return lines.join('\n');
+}
+
+// 手機行事曆訂閱：網址帶一組亂碼（存在 private_settings/ics，只有主管讀得到，網頁上可換新）
+// 內容只有「姓名＋假別」、公休日、PT 班表；15 分鐘快取，省 Firestore 讀取
+function staffIcs_(k) {
+  var text = function (s) { return ContentService.createTextOutput(s).setMimeType(ContentService.MimeType.TEXT); };
+  k = String(k || '').replace(/[^0-9a-f]/g, '');
+  if (k.length < 32) return text('連結無效');
+  var cache = CacheService.getScriptCache();
+  var key = cache.get('staffics_key');
+  if (!key) {
+    var res = staffFs_('/private_settings/ics');
+    if (res.getResponseCode() !== 200) return text('連結無效');
+    key = String(staffFields_(JSON.parse(res.getContentText()).fields).key || '');
+    if (key) cache.put('staffics_key', key, 600);
+  }
+  if (!key || key !== k) return text('連結無效（可能已經換新，請到員工系統重新訂閱）');
+  var hit = cache.get('staffics_body');
+  if (hit) return ContentService.createTextOutput(hit).setMimeType(ContentService.MimeType.ICAL);
+
+  var tz = 'Asia/Taipei', now = new Date();
+  var from = Utilities.formatDate(new Date(now.getTime() - 60 * 86400000), tz, 'yyyy-MM-dd');
+  var ge = function (field) { return { fieldFilter: { field: { fieldPath: field }, op: 'GREATER_THAN_OR_EQUAL', value: { stringValue: from } } }; };
+  var leaves = staffQuery_('leave_requests', ge('end'), 1000).filter(function (l) { return l.status === 'approved' && l.start && l.end; });
+  var closed = staffQuery_('typhoon_days', ge('date'), 200);
+  var shifts = staffQuery_('shifts', ge('date'), 1000);
+  var esc = function (x) { return String(x || '').replace(/\\/g, '\\\\').replace(/[,;]/g, '\\$&').replace(/\n/g, '\\n'); };
+  var d8 = function (s) { return String(s).replace(/-/g, ''); };
+  var next = function (s) { var d = new Date(s + 'T00:00:00Z'); d.setUTCDate(d.getUTCDate() + 1); return Utilities.formatDate(d, 'UTC', 'yyyyMMdd'); };
+  var utc = function (date, hm) { return Utilities.formatDate(new Date(date + 'T' + hm + ':00+08:00'), 'UTC', "yyyyMMdd'T'HHmmss'Z'"); };
+  var stamp = Utilities.formatDate(now, 'UTC', "yyyyMMdd'T'HHmmss'Z'");
+  var ev = [];
+  leaves.forEach(function (l) {
+    var type = l.type === '排休調整' ? '休' : l.type;
+    ev.push(['BEGIN:VEVENT', 'UID:leave-' + l._id + '@gmfix.com.tw', 'DTSTAMP:' + stamp,
+      'DTSTART;VALUE=DATE:' + d8(l.start), 'DTEND;VALUE=DATE:' + next(l.end),
+      'SUMMARY:' + esc(l.name + ' ' + type + (l.hours ? ' ' + l.hours + 'h' : '')), 'DESCRIPTION:' + esc(l.store), 'TRANSP:TRANSPARENT', 'END:VEVENT'].join('\r\n'));
+  });
+  closed.forEach(function (t) {
+    ev.push(['BEGIN:VEVENT', 'UID:closed-' + t._id + '@gmfix.com.tw', 'DTSTAMP:' + stamp,
+      'DTSTART;VALUE=DATE:' + d8(t.date), 'DTEND;VALUE=DATE:' + next(t.date),
+      'SUMMARY:' + esc('🚫 ' + t.store + ' 公休' + (t.note ? ' ' + t.note : '')), 'TRANSP:TRANSPARENT', 'END:VEVENT'].join('\r\n'));
+  });
+  shifts.forEach(function (s) {
+    if (!/^\d{2}:\d{2}$/.test(s.start || '') || !/^\d{2}:\d{2}$/.test(s.end || '')) return;
+    ev.push(['BEGIN:VEVENT', 'UID:shift-' + s._id + '@gmfix.com.tw', 'DTSTAMP:' + stamp,
+      'DTSTART:' + utc(s.date, s.start), 'DTEND:' + utc(s.date, s.end),
+      'SUMMARY:' + esc(s.name + ' PT 上班'), 'DESCRIPTION:' + esc(s.store), 'TRANSP:TRANSPARENT', 'END:VEVENT'].join('\r\n'));
+  });
+  var ics = ['BEGIN:VCALENDAR', 'VERSION:2.0', 'PRODID:-//gmfix//staff//ZH', 'CALSCALE:GREGORIAN', 'METHOD:PUBLISH',
+    'X-WR-CALNAME:復原者 員工假表', 'X-WR-TIMEZONE:Asia/Taipei', 'REFRESH-INTERVAL;VALUE=DURATION:PT1H', 'X-PUBLISHED-TTL:PT1H']
+    .concat(ev).concat(['END:VCALENDAR']).join('\r\n');
+  try { cache.put('staffics_body', ics, 900); } catch (e) { /* 超過 100KB 就不快取 */ }
+  return ContentService.createTextOutput(ics).setMimeType(ContentService.MimeType.ICAL);
 }
 
 // 員工寄「向上反映」→ 網頁呼叫這裡 → 立刻 LINE 通知老闆（＋寄副本到 HR_EMAIL）

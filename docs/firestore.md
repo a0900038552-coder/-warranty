@@ -120,7 +120,14 @@ GAS `backupFirestore()` 每月 1 號 03:00 把資料表備份到 Google Drive。
   - `leave_requests.type` 可用：排休調整（畫面顯示「休假」）、特休、補休、事假、病假、生理假、公假、婚假、喪假、其他；主管幫員工排的假直接 `approved`，並記 `scheduledBy`（主管名字）
   - `internal_mails`：只有寄件人、收件人（`receiverUid`）、主管讀得到；員工寄的 `direction: to_management` 不能帶 `receiverUid`
   - `inventory_items`、`inventory_transactions`、`material_transfers`：2026-12 停用（改用正航），只剩主管能讀
-- `announcements`, `internal_mails`, `leave_requests`, `resignation_requests`, `staff_requests`, `salary_records`, `typhoon_days`, `inventory_items`, `inventory_transactions`, `material_transfers` — 內部系統 V2（`staff-system.html`）
+  - `leave_requests.hours`（選填）：特休／補休請半天或幾小時（只限單日）；沒填＝每天 8 小時
+  - `staff_requests` 加班：`category: '加班'`、`otDate`、`otHours`（0.5～12）、`otChoice`（`comp` 換補休／`pay` 領加班費）；主管核准換補休時自動建 `comp_leave/ot_<申請單ID>`
+  - `comp_leave` — 補休帳戶異動：`uid`、`name`、`store`、`hours`（正＝加、負＝扣）、`date`、`reason`、`source`（`overtime`／`adjust`）、`requestId`、`by`、`createdAt`。餘額＝當年 `hours` 合計 − 當年核准的補休假單時數；年底沒休完要折成加班費。員工讀自己的、主管寫
+  - `shifts/{uid}_{日期}` — PT 班表（一人一天一班）：`uid`、`name`、`store`、`date`、`start`、`end`（HH:MM）、`by`、`updatedAt`。員工讀自己的、主管排。PT 的未打卡提醒、每日彙整、薪資工時都看這張
+  - `store_settings/shift_templates` — 常用班別 `list: [{name,start,end}]`
+  - `coaching_records` — 輔導紀錄：`uid`、`name`、`store`、`date`、`kind`（輔導／口頭提醒／書面警告／表揚／其他）、`title`、`content`（≤3000 字）、`deadline`、`shared`（給員工看）、`staffReadAt`、`by`、`byUid`、`createdAt`。主管看全部；`shared: true` 的本人看得到、只能按已讀
+  - `private_settings/ics` — 手機行事曆訂閱網址的亂碼 `key`（只有主管讀寫；GAS `staffIcs_` 用它驗證）
+- `announcements`, `internal_mails`, `leave_requests`, `resignation_requests`, `staff_requests`, `salary_records`, `typhoon_days`, `comp_leave`, `shifts`, `coaching_records`, `private_settings`, `inventory_items`, `inventory_transactions`, `material_transfers` — 內部系統 V2（`staff-system.html`）
 
 ## 專案 `warranty-branch-65608`
 - `warranty_records` — 小港・瑞隆・屏東分店保固（`warranty-branch.html`）

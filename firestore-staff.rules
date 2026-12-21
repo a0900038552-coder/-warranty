@@ -88,6 +88,43 @@ service cloud.firestore {
       allow create: if isManager() || (isActive() && mine() && newData().status == 'pending');
     }
 
+    // ── 補休帳戶（加班換補休、手動調整）：員工看自己的；只有主管能寫 ──
+    match /comp_leave/{id} {
+      allow read: if isManager() || (isActive() && resource.data.uid == request.auth.uid);
+      allow create, update: if isManager() && newData().uid is string && newData().hours is number
+        && newData().hours >= -200 && newData().hours <= 200
+        && newData().date is string && newData().date.matches('^[0-9]{4}-[0-9]{2}-[0-9]{2}$');
+      allow delete: if isManager();
+    }
+
+    // ── PT 班表（文件 ID = uid_日期）：員工看自己的；只有主管能排 ──
+    match /shifts/{id} {
+      allow read: if isManager() || (isActive() && resource.data.uid == request.auth.uid);
+      allow create, update: if isManager() && id == newData().uid + '_' + newData().date
+        && newData().date.matches('^[0-9]{4}-[0-9]{2}-[0-9]{2}$')
+        && newData().start is string && newData().start.matches('^[0-9]{2}:[0-9]{2}$')
+        && newData().end is string && newData().end.matches('^[0-9]{2}:[0-9]{2}$')
+        && newData().end > newData().start;
+      allow delete: if isManager();
+    }
+
+    // ── 輔導紀錄：主管寫；勾「給員工看」的本人才看得到，且只能按已讀 ──
+    match /coaching_records/{id} {
+      allow read: if isManager()
+        || (isActive() && resource.data.uid == request.auth.uid && resource.data.shared == true);
+      allow create: if isManager() && newData().uid is string && newData().shared is bool
+        && newData().content is string && newData().content.size() <= 3000;
+      allow update: if isManager()
+        || (isActive() && resource.data.uid == request.auth.uid && resource.data.shared == true
+            && onlyChanged(['staffReadAt']) && newData().staffReadAt == request.time);
+      allow delete: if isManager();
+    }
+
+    // ── 只有主管能看的設定（手機行事曆訂閱連結的亂碼）──
+    match /private_settings/{id} {
+      allow read, write: if isManager();
+    }
+
     // ── 庫存、調貨：2026-12 停用（改用正航），舊資料只給主管看，不能再寫 ──
     match /inventory_items/{id} { allow read: if isManager(); }
     match /inventory_transactions/{id} { allow read: if isManager(); }
