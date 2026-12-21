@@ -2275,7 +2275,7 @@ async function buildDepartureHtml(uid){
     <table>
       ${kv('Email（登入帳號）', e.email)}${kv('電話', e.phone)}${kv('身分證字號', e.idNumber)}${kv('出生年月日', e.birthDate)}
       ${kv('地址', e.address)}${kv('學歷', e.education)}${kv('到職日', e.hireDate)}${kv('年資（到今天）', e.hireDate ? formatTenure(e.hireDate) : '')}
-      ${kv('雇用身分', e.employType==='parttime' ? 'PT／時薪 ' + (e.hourlyRate||'') + ' 元' : '正職（月薪）')}${kv('等級', e.level)}
+      ${kv('雇用身分', e.employType==='parttime' ? (e.ptPayMode==='daily' ? 'PT／約定日薪 ' + (e.dailyRate||'') + ' 元' : 'PT／時薪 ' + (e.hourlyRate||'') + ' 元') : '正職（月薪）')}${kv('等級', e.level)}
       ${kv('基本工資', e.baseSalary)}${kv('證照／技術認證', e.certs)}
       ${kv('帳號建立時間', tsStr(e.createdAt))}${kv('補休帳戶餘額（未扣已請補休）', fmtNum(compSum) + ' 小時')}
     </table>
@@ -2355,6 +2355,7 @@ function rejectAccount(uid){
 
 /* ---------- 薪資管理 ---------- */
 let employeesCache = [];
+let prPtWorkDays = null;
 const KPI_ITEMS = [
   { key:'lossControl', label:'損料控制', weight:0.20, desc:'損耗率是否在標準範圍內？高單價成本影響核計分，毀損客人手機該項即為0分。' },
   { key:'complaintHandling', label:'客訴處理/預防', weight:0.20, desc:'當月客訴事件、處理滿意度及是否重複犯錯。發生嚴重客訴，該項即為0分。' },
@@ -2530,13 +2531,32 @@ async function calcPayroll(){
     const mwH = minWage(month).hourly;
     const hourlyRate = Math.max(emp.hourlyRate || mwH, mwH); // 不得低於當月最低時薪
     const rateRaised = (emp.hourlyRate || mwH) < mwH;
-    prBaseSalary = Math.round(hoursWorked * hourlyRate);
+    const isDaily = emp.ptPayMode === 'daily';
+    if(isDaily){
+      // ---- 約定日薪：有上班＋下班打卡的日子算 1 天 ----
+      const full = prMonthlyAttendance.filter(d=> d.in && d.out && d.out > d.in);
+      const partial = prMonthlyAttendance.filter(d=> !(d.in && d.out && d.out > d.in));
+      const dailyRate = Number(emp.dailyRate) || 0;
+      const dh = Number(emp.dailyHours) || 8;
+      prBaseSalary = Math.round(full.length * dailyRate);
+      prPtWorkDays = full.length;
+      // 最低工資：每一天「日薪 ÷ 實際工時」不能低於最低時薪
+      const lowDays = full.filter(d=> dailyRate < ptPayableHours([d], shiftByDate) * mwH).map(d=>d.date.slice(5));
+      const warn = [];
+      if(!dailyRate) warn.push('⚠ 還沒設定日薪金額，請到員工管理填「約定日薪」');
+      if(dailyRate && dailyRate / dh < mwH) warn.push(`⚠ 日薪 ${dailyRate} ÷ 每天 ${dh} 小時 = 時薪 ${Math.round(dailyRate/dh)}，低於最低時薪 ${mwH}`);
+      if(lowDays.length) warn.push(`⚠ ${lowDays.join('、')} 工時較長，日薪低於「工時 × 最低時薪」，請確認或用額外項目補差額`);
+      if(partial.length) warn.push(`打卡不完整、沒算進去：${partial.map(d=>d.date.slice(5)).join('、')}（核准補打卡後再按一次試算）`);
+      document.getElementById('pr-base').textContent = `${prBaseSalary.toLocaleString()}（本月上班 ${full.length} 天 × 約定日薪 ${dailyRate.toLocaleString()} 元）` + (warn.length ? '\n' + warn.join('\n') : '');
+      document.getElementById('pr-base').style.whiteSpace = 'pre-line';
+    }
+    if(!isDaily) prBaseSalary = Math.round(hoursWorked * hourlyRate);
     prTyphoonDeduction = 0;
     prLeaveDeduction = 0;
     prLaborIns = 0;
     prHealthIns = 0;
 
-    document.getElementById('pr-base').textContent = `${prBaseSalary.toLocaleString()}（本月工時 ${hoursWorked} 小時（打卡為準，比排班早到從排班時間算，每 15 分鐘一單位）× 時薪 ${hourlyRate} 元${rateRaised ? '，原設定 '+emp.hourlyRate+' 元低於當月最低時薪，已自動以最低時薪計算，請到員工管理更新' : ''}）`;
+    if(!isDaily) document.getElementById('pr-base').textContent = `${prBaseSalary.toLocaleString()}（本月工時 ${hoursWorked} 小時（打卡為準，比排班早到從排班時間算，每 15 分鐘一單位）× 時薪 ${hourlyRate} 元${rateRaised ? '，原設定 '+emp.hourlyRate+' 元低於當月最低時薪，已自動以最低時薪計算，請到員工管理更新' : ''}）`;
     document.getElementById('pr-typhoon').textContent = '不適用（PT／貼班）';
     document.getElementById('pr-typhoon-days').textContent = 'PT／貼班人員免此項扣款';
     document.getElementById('pr-leave-deduct').textContent = '不適用（PT／貼班）';
@@ -2591,7 +2611,9 @@ async function calcPayroll(){
     ? lateDays.map(d=> `${d.date}（${d.in.toLocaleTimeString('zh-TW',{hour:'2-digit',minute:'2-digit'})}）`).join('、')
     : '本月無遲到紀錄';
 
-  prHourly = isPT ? Math.max(emp.hourlyRate||minWage(month).hourly, minWage(month).hourly) : prBaseSalary/30/8;
+  prHourly = isPT
+    ? (emp.ptPayMode === 'daily' ? Math.max((Number(emp.dailyRate)||0) / (Number(emp.dailyHours)||8), minWage(month).hourly) : Math.max(emp.hourlyRate||minWage(month).hourly, minWage(month).hourly))
+    : prBaseSalary/30/8;
   document.getElementById('pr-hourly-rate').textContent = Math.round(prHourly);
   document.getElementById('ot-h1').value = 0; document.getElementById('ot-h2').value = 0; document.getElementById('ot-h3').value = 0; document.getElementById('ot-holiday-days').value = 0;
   document.getElementById('pr-extra-list').innerHTML = '';
@@ -2694,6 +2716,8 @@ function collectPayrollData(){
   return {
     uid: prCurrentEmployee.id, name: prCurrentEmployee.name, store: prCurrentEmployee.store,
     month: prCurrentMonth, baseSalary: prBaseSalary, isPT: (prCurrentEmployee.employType||'fulltime')==='parttime',
+    ptPayMode: (prCurrentEmployee.employType||'fulltime')==='parttime' ? (prCurrentEmployee.ptPayMode==='daily' ? 'daily' : 'hourly') : '',
+    ptWorkDays: prCurrentEmployee.ptPayMode==='daily' ? prPtWorkDays : null,
     typhoonDeduction: prTyphoonDeduction, leaveDeduction: prLeaveDeduction,
     laborInsurance: prLaborIns, healthInsurance: prHealthIns,
     scores, totalScore: Number(document.getElementById('pr-total-score').textContent),
@@ -2768,7 +2792,7 @@ function printPayslip(){
       <p>姓名：${data.name}　分店：${data.store}　月份：${data.month}</p>
       <table>
         <tr><th>項目</th><th>金額</th></tr>
-        <tr><td>${data.isPT ? '本月工資（時薪制）' : '底薪'}</td><td>${data.baseSalary.toLocaleString()}</td></tr>
+        <tr><td>${data.isPT ? (data.ptPayMode==='daily' ? `本月工資（日薪制${data.ptWorkDays!=null?'，'+data.ptWorkDays+' 天':''}）` : '本月工資（時薪制）') : '底薪'}</td><td>${data.baseSalary.toLocaleString()}</td></tr>
         <tr><td>颱風／店休扣款</td><td>-${data.typhoonDeduction.toLocaleString()}</td></tr>
         <tr><td>事假／病假扣款</td><td>-${data.leaveDeduction.toLocaleString()}</td></tr>
         <tr><td>勞保自付額</td><td>-${data.laborInsurance.toLocaleString()}</td></tr>
@@ -2821,7 +2845,7 @@ function emailPayslip(){
   const body = encodeURIComponent(
 `${data.name} 您好，附上 ${data.month} 薪資明細（PDF 請另外附加此信，內含薪資單、考核評分表、打卡表三份）：
 
-${data.isPT ? '本月工資（時薪制）' : '底薪'}：${data.baseSalary.toLocaleString()}
+${data.isPT ? (data.ptPayMode==='daily' ? `本月工資（日薪制${data.ptWorkDays!=null?'，'+data.ptWorkDays+' 天':''}）` : '本月工資（時薪制）') : '底薪'}：${data.baseSalary.toLocaleString()}
 颱風／店休扣款：-${data.typhoonDeduction.toLocaleString()}
 事假／病假扣款：-${data.leaveDeduction.toLocaleString()}
 勞保自付額：-${data.laborInsurance.toLocaleString()}
@@ -3831,10 +3855,12 @@ async function buildEmployeeCard(doc){
     <div class="item-meta">年資：${tenureStr}</div>
 
     <div class="field" style="margin-top:8px;margin-bottom:6px;"><label>雇用身分</label>
-      <select id="employtype-${uid}" onchange="toggleEmployTypeFields('${uid}')">
+      <select id="employtype-${uid}" onchange="toggleEmployTypeFields('${uid}', true)">
         <option value="fulltime" ${employType==='fulltime'?'selected':''}>正職（月薪）</option>
-        <option value="parttime" ${employType==='parttime'?'selected':''}>PT／貼班（時薪）</option>
+        <option value="parttime" ${employType==='parttime' && d.ptPayMode!=='daily'?'selected':''}>PT／貼班（時薪：打卡時數 × 時薪）</option>
+        <option value="parttime_daily" ${employType==='parttime' && d.ptPayMode==='daily'?'selected':''}>PT／貼班（約定日薪：上班天數 × 日薪）</option>
       </select>
+      <div class="item-meta">改這裡會馬上存檔，薪資管理就會用新的算法。</div>
     </div>
     <div class="field" style="margin-bottom:6px;"><label>固定休假日（勾了的日子不用請假，也不會算沒打卡）</label>
       <div style="display:flex;flex-wrap:wrap;gap:10px;font-size:14px;">${['日','一','二','三','四','五','六'].map((n,i)=>`<label style="display:flex;align-items:center;gap:3px;font-family:inherit;"><input type="checkbox" id="woff-${i}-${uid}" style="width:auto;" ${(d.weeklyOff||[]).includes(i)?'checked':''}>週${n}</label>`).join('')}</div>
@@ -3846,7 +3872,14 @@ async function buildEmployeeCard(doc){
       ${baseSalary < minWage('2027-01').monthly ? `<div class="item-meta" style="color:var(--bad);">⚠ 2027/1/1 起最低工資 30,900，這位底薪 ${baseSalary.toLocaleString()} 要調整</div>` : ''}
     </div>
     <div id="parttime-fields-${uid}" style="display:${employType==='parttime'?'block':'none'};">
-      <div class="field" style="margin-bottom:6px;"><label>時薪（元/小時，未填預設最低時薪 ${mw.hourly}）</label><input type="number" id="hourlyrate-${uid}" value="${d.hourlyRate||mw.hourly}"></div>
+      <div id="daily-fields-${uid}" style="display:${d.ptPayMode==='daily'?'block':'none'};">
+        <div class="rowline">
+          <div class="field" style="margin-bottom:6px;"><label>約定日薪（元／天）</label><input type="number" id="dailyrate-${uid}" value="${d.dailyRate||''}" placeholder="例：1800"></div>
+          <div class="field" style="margin-bottom:6px;"><label>約定每天工時（小時）</label><input type="number" id="dailyhours-${uid}" value="${d.dailyHours||8}" min="1" max="12" step="0.5"></div>
+        </div>
+        <div class="item-meta">有上班也有下班打卡的那天算 1 天。日薪 ÷ 每天工時不能低於最低時薪（${minWage('2027-01').hourly} 元，2027 起），太低會提醒；加班費用「日薪 ÷ 每天工時」當時薪算。</div>
+      </div>
+      <div class="field" style="margin-bottom:6px;"><label>時薪（元/小時，未填預設最低時薪 ${mw.hourly}）${d.ptPayMode==='daily'?'（日薪制只用在檢查最低工資）':''}</label><input type="number" id="hourlyrate-${uid}" value="${d.hourlyRate||mw.hourly}"></div>
       ${(d.hourlyRate||mw.hourly) < minWage('2027-01').hourly ? `<div class="item-meta" style="color:var(--bad);">⚠ 2027/1/1 起最低時薪 205，這位時薪 ${d.hourlyRate||mw.hourly} 要調整</div>` : ''}
     </div>
 
@@ -3904,10 +3937,21 @@ function readDateSelects(prefix, uid){
   return (y && m && dd) ? `${y}-${String(m).padStart(2,'0')}-${String(dd).padStart(2,'0')}` : '';
 }
 
-function toggleEmployTypeFields(uid){
-  const type = document.getElementById(`employtype-${uid}`).value;
-  document.getElementById(`fulltime-fields-${uid}`).style.display = type==='parttime' ? 'none' : 'block';
-  document.getElementById(`parttime-fields-${uid}`).style.display = type==='parttime' ? 'block' : 'none';
+function readEmployType(uid){
+  const v = document.getElementById(`employtype-${uid}`).value;
+  return { employType: v === 'fulltime' ? 'fulltime' : 'parttime', ptPayMode: v === 'parttime_daily' ? 'daily' : 'hourly' };
+}
+function toggleEmployTypeFields(uid, autosave){
+  const t = readEmployType(uid);
+  document.getElementById(`fulltime-fields-${uid}`).style.display = t.employType==='parttime' ? 'none' : 'block';
+  document.getElementById(`parttime-fields-${uid}`).style.display = t.employType==='parttime' ? 'block' : 'none';
+  document.getElementById(`daily-fields-${uid}`).style.display = t.employType==='parttime' && t.ptPayMode==='daily' ? 'block' : 'none';
+  if(autosave){
+    // 以前要按最下面「儲存」才生效，很容易以為改了其實沒存 → 改成選了就存
+    db.collection('employees').doc(uid).update(t)
+      .then(()=>showToast(t.employType==='fulltime' ? '已改成正職（月薪）' : t.ptPayMode==='daily' ? '已改成 PT 約定日薪，記得填日薪金額後按儲存' : '已改成 PT 時薪'))
+      .catch(e=>showToast('存檔失敗：' + e.message));
+  }
 }
 
 function saveEmployeeProfile(uid){
@@ -3920,7 +3964,9 @@ function saveEmployeeProfile(uid){
     hireDate: readDateSelects('hire', uid),
     birthDate: readDateSelects('birth', uid),
     level: document.getElementById(`level-${uid}`).value,
-    employType: document.getElementById(`employtype-${uid}`).value,
+    ...readEmployType(uid),
+    dailyRate: Number(document.getElementById(`dailyrate-${uid}`).value) || 0,
+    dailyHours: Math.min(Math.max(Number(document.getElementById(`dailyhours-${uid}`).value) || 8, 1), 12),
     baseSalary: Number(document.getElementById(`basesalary-${uid}`).value) || minWage().monthly,
     hourlyRate: Number(document.getElementById(`hourlyrate-${uid}`).value) || minWage().hourly,
     weeklyOff: [0,1,2,3,4,5,6].filter(i => document.getElementById(`woff-${i}-${uid}`)?.checked),
@@ -4758,7 +4804,7 @@ function payslipTableHtml(d){
   const n = v => Number(v||0).toLocaleString();
   const oh = d.overtimeHours || {};
   const rows = [
-    [d.isPT ? '本月工資（時薪制）' : '底薪', n(d.baseSalary)],
+    [d.isPT ? (d.ptPayMode==='daily' ? `本月工資（日薪制${d.ptWorkDays!=null?'，'+d.ptWorkDays+' 天':''}）` : '本月工資（時薪制）') : '底薪', n(d.baseSalary)],
     ['颱風／店休扣款', '-' + n(d.typhoonDeduction)],
     ['事假／病假扣款', '-' + n(d.leaveDeduction)],
     ['勞保自付額', '-' + n(d.laborInsurance)],
