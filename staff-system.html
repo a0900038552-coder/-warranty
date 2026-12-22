@@ -343,6 +343,13 @@
           <button class="btn-primary btn-block" onclick="saveCompAdjust()">儲存</button>
         </details>
       </div>
+      <div class="card" id="comp-ledger-card">
+        <h3>🕒 補休紀錄</h3>
+        <p class="hint">補休是個人的：只有自己和店長／區經理看得到。加班換補休存進來、請補休扣掉，最後一欄是當時剩多少。</p>
+        <div class="field" id="comp-ledger-emp-wrap" style="display:none;"><label>看誰的</label><select id="comp-ledger-emp" onchange="loadCompLedger()"></select></div>
+        <div class="field"><label>年度</label><select id="comp-ledger-year" onchange="loadCompLedger()"></select></div>
+        <div id="comp-ledger" style="overflow-x:auto;"><div class="empty">載入中…</div></div>
+      </div>
       <div class="card" id="ics-card" style="display:none;">
         <h3>📱 手機行事曆訂閱</h3>
         <p class="hint">設定一次，大家核准的假、公休日、PT 班表就會自動出現在你的 iPhone 行事曆（只能看不能改，約 1 小時更新一次）。不用再登入 Google。</p>
@@ -1316,6 +1323,7 @@ function enterApp(){
   populateLeaveTypeSelects();
   populateLeaveHoursSelects();
   loadMyBalance();
+  initCompLedger();
   loadMyShifts();
   loadMyCoachRecords();
   loadMyPayslips();
@@ -1846,7 +1854,7 @@ function renderLeaveCalendar(approvedLeaves){
     html += `<div class="cal-day" onclick="openDayEditor('${dateStr}')" style="cursor:pointer;">`;
     html += `<div class="d-num" style="${(dow===0||dow===6)?'color:var(--bad);font-weight:700;':''}">${day}</div>`;
     if(isTyphoon) html += `<span class="d-tag" style="background:#fee2e2;color:var(--bad);font-weight:700;">公休</span>`;
-    onLeave.slice(0,3).forEach(l=> html += `<span class="d-tag">${escapeHtml(l.name)}（${LEAVE_TYPE_SHORT[l.type]||l.type}）</span>`);
+    onLeave.slice(0,3).forEach(l=> html += `<span class="d-tag">${escapeHtml(l.name)}（休${l.hours?'½':''}）</span>`);
     if(onLeave.length > 3) html += `<span class="d-tag">+${onLeave.length-3}</span>`;
     html += `</div>`;
   }
@@ -1865,10 +1873,12 @@ function openDayEditor(dateStr){
   let html = `<button class="btn-primary btn-block" style="margin-bottom:10px;" onclick="closeModal('modal-day-editor');openQuickLeaveModal('${dateStr}')">+ 申請這天休假</button>`;
   if(entries.length === 0){ html += '<div class="empty">當天沒有假單</div>'; }
   else {
+    // 共用假表一律顯示「休假」；假別和事由只有本人和主管看得到
+    const canSee = l => isManager(CURRENT_USER.role) || l.uid === CURRENT_USER.uid;
     html += entries.map(([id,l])=>`
       <div class="item">
-        <div class="item-head"><strong>${escapeHtml(l.name)} · ${escapeHtml(l.type)}</strong><span class="badge ${l.status==='approved'?'approved':l.status==='rejected'?'rejected':'pending'}">${l.status==='approved'?'已核准':l.status==='rejected'?'已拒絕':'待審核'}</span></div>
-        <div class="item-meta">${l.start} ~ ${l.end}${l.reason ? ' · '+escapeHtml(l.reason) : ''}</div>
+        <div class="item-head"><strong>${escapeHtml(l.name)} · ${canSee(l) ? escapeHtml(l.type==='排休調整'?'休假':l.type) : '休假'}${l.hours?'（' + l.hours + ' 小時）':''}</strong><span class="badge ${l.status==='approved'?'approved':l.status==='rejected'?'rejected':'pending'}">${l.status==='approved'?'已核准':l.status==='rejected'?'已拒絕':'待審核'}</span></div>
+        <div class="item-meta">${l.start} ~ ${l.end}${l.reason && canSee(l) ? ' · '+escapeHtml(l.reason) : ''}</div>
         ${isManager(CURRENT_USER.role) ? `
         <div class="item-actions">
           <button class="btn-ghost btn-sm" onclick="closeModal('modal-day-editor');openEditLeave('${id}')">編輯</button>
@@ -2379,6 +2389,7 @@ function loadPayrollEmployeeOptions(){
     populateMailRecipientOptions();
     populateLeaveForSelects();
     populateEmpSelect('comp-emp'); populateEmpSelect('coach-emp');
+    { const cl = document.getElementById('comp-ledger-emp'); const had = cl.value; populateEmpSelect('comp-ledger-emp'); if(!had){ cl.value = CURRENT_USER.uid; } if(cl.value !== had) loadCompLedger(); }
     renderShiftTable();
     loadTeamTodoOverview();
     loadTeamAnnouncementTodoOverview();
@@ -4077,6 +4088,47 @@ async function fetchBalance(uid, hireDate, todayStr){
   return { ...leaveBalances(hireDate, ls.docs.map(d=>d.data()), comp, todayStr), compEntries: comp };
 }
 
+/* ---------- 補休紀錄（個人帳本）：comp_leave 存入／調整＋核准的補休假，依日期排、算出每筆後的餘額 ---------- */
+function initCompLedger(){
+  const ys = document.getElementById('comp-ledger-year');
+  if(ys && !ys.options.length){
+    const y = new Date().getFullYear();
+    ys.innerHTML = [y, y-1].map(v=>`<option value="${v}">${v} 年</option>`).join('');
+  }
+  if(isManager(CURRENT_USER.role)){
+    document.getElementById('comp-ledger-emp-wrap').style.display = 'block';
+    populateEmpSelect('comp-ledger-emp');
+    const sel = document.getElementById('comp-ledger-emp');
+    if(!sel.value) sel.value = CURRENT_USER.uid;
+  }
+  loadCompLedger();
+}
+async function loadCompLedger(){
+  const box = document.getElementById('comp-ledger');
+  if(!box || !CURRENT_USER) return;
+  const uid = isManager(CURRENT_USER.role) ? (document.getElementById('comp-ledger-emp').value || CURRENT_USER.uid) : CURRENT_USER.uid;
+  const year = document.getElementById('comp-ledger-year').value || String(new Date().getFullYear());
+  try{
+    const [cs, ls] = await Promise.all([
+      db.collection('comp_leave').where('uid','==',uid).get(),
+      db.collection('leave_requests').where('uid','==',uid).where('type','==','補休').get()
+    ]);
+    const srcLabel = c => c.source === 'overtime' ? '加班換補休' : (String(c.id||'').startsWith('payout_') ? '年底折成加班費' : '手動調整');
+    const rows = [];
+    cs.docs.forEach(d=>{ const c = { id:d.id, ...d.data() }; if(String(c.date||'').slice(0,4) === year) rows.push({ date: c.date, what: srcLabel(c), note: c.reason || '', h: Number(c.hours)||0 }); });
+    ls.docs.forEach(d=>{ const l = d.data(); if(String(l.start||'').slice(0,4) !== year) return;
+      if(l.status === 'approved') rows.push({ date: l.start, what: '請補休', note: l.start === l.end ? '' : `${l.start.slice(5)}～${l.end.slice(5)}`, h: -leaveHours(l) });
+      else if(l.status === 'pending') rows.push({ date: l.start, what: '請補休（審核中，還沒扣）', note: '', h: 0, pending: -leaveHours(l) });
+    });
+    rows.sort((a,b)=> String(a.date).localeCompare(String(b.date)));
+    if(!rows.length){ box.innerHTML = `<div class="empty">${year} 年還沒有補休紀錄</div>`; return; }
+    let bal = 0;
+    const tr = rows.map(r=>{ bal += r.h; return `<tr><td>${escapeHtml(String(r.date||'').slice(5))}</td><td>${escapeHtml(r.what)}${r.note?`<div class="item-meta">${escapeHtml(r.note)}</div>`:''}</td><td style="text-align:right;color:${r.h>0?'var(--good)':r.h<0?'var(--bad)':'var(--ink-soft)'};">${r.h>0?'+':''}${r.pending!=null?'('+fmtNum(r.pending)+')':fmtNum(r.h)}</td><td style="text-align:right;"><b>${fmtNum(bal)}</b></td></tr>`; }).join('');
+    box.innerHTML = `<table class="shift-table"><tr><th>日期</th><th>項目</th><th>時數</th><th>剩</th></tr>${tr}</table>
+      <p class="item-meta" style="margin-top:6px;">${year} 年目前剩 <b>${fmtNum(bal)}</b> 小時${Number(year) === new Date().getFullYear() && bal > 0 ? `，${year}/12/31 前沒休完會折成加班費` : ''}。</p>`;
+  }catch(e){ box.innerHTML = '<div class="empty">讀取失敗：' + escapeHtml(e.message) + '</div>'; }
+}
+
 async function loadMyBalance(){
   const body = document.getElementById('leave-balance-body');
   if(!body || !CURRENT_USER) return;
@@ -4251,12 +4303,12 @@ function renderLeavePeopleTable(approvedLeaves){
     for(let d=1; d<=days; d++){
       const l = inMonth.find(x => x.uid === uid && x.start <= ds(d) && ds(d) <= x.end);
       const closed = typhoonCache.some(t => t.date === ds(d) && (viewStore==='全部' || t.store===viewStore));
-      html += `<td class="${closed?'closed':''}" onclick="openDayEditor('${ds(d)}')" style="cursor:pointer;">${l ? `<span class="lt" style="${leaveTypeStyle(l.type)}" title="${escapeHtml(l.type)}">${LEAVE_TYPE_SHORT[l.type]||'?'}${l.hours?'½':''}</span>` : ''}</td>`;
+      html += `<td class="${closed?'closed':''}" onclick="openDayEditor('${ds(d)}')" style="cursor:pointer;">${l ? `<span class="lt" style="${leaveTypeStyle('排休調整')}">休${l.hours?'½':''}</span>` : ''}</td>`;
     }
     html += '</tr>';
   });
   html += '</table></div>';
-  html += '<div style="margin-top:8px;display:flex;flex-wrap:wrap;gap:6px;font-size:11px;">' + LEAVE_TYPES.map(t=>`<span class="lt" style="${leaveTypeStyle(t.v)}">${t.short} ${t.v==='排休調整'?'休假':t.v}</span>`).join('') + '<span class="lt" style="background:#fee2e2;color:var(--bad);">紅底＝公休</span><span class="item-meta">½＝半天或幾小時</span></div>';
+  html += '<div style="margin-top:8px;display:flex;flex-wrap:wrap;gap:6px;font-size:11px;">' + `<span class="lt" style="${leaveTypeStyle('排休調整')}">休 休假</span>` + '<span class="lt" style="background:#fee2e2;color:var(--bad);">紅底＝公休</span><span class="item-meta">½＝半天或幾小時</span></div>';
   html += '<p style="font-size:11px;color:var(--ink-soft);margin-top:6px;">手機可以左右滑；點任一天可以排假。想存圖傳 LINE 群組，直接截圖就好。</p>';
   document.getElementById('leave-calendar').innerHTML = html;
 }
