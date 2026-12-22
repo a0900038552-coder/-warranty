@@ -3333,7 +3333,9 @@ function staffDigestText_(preview) {
   var evening = hour >= 17;
   var dayStart = new Date(today + 'T00:00:00+08:00');
 
+  var exempt = {};   // 區經理免打卡：不列入未打卡、異常打卡、加班統計
   var emps = staffQuery_('employees', null, 300).filter(function (e) {
+    if (e.role === 'regional_manager') { exempt[e._id] = 1; return false; }
     return ['待審核', '離職', '拒絕'].indexOf(e.status || '在職') < 0;
   });
   var att = staffQuery_('attendance', { fieldFilter: { field: { fieldPath: 'createdAt' }, op: 'GREATER_THAN_OR_EQUAL', value: { timestampValue: dayStart.toISOString() } } }, 500);
@@ -3360,7 +3362,7 @@ function staffDigestText_(preview) {
     if (!hasIn && (!sh || sh.start <= nowHM)) noIn.push(label);
     else if (hasIn && !hasOut && (sh ? sh.end <= nowHM : evening)) noOut.push(label);
   });
-  att.forEach(function (a) { if (a.abnormal) abnormal.push(a.name + ' ' + (a.type === 'in' ? '上班' : '下班') + '：' + String(a.abnormalReason || '').slice(0, 40)); });
+  att.forEach(function (a) { if (a.abnormal && !exempt[a.uid]) abnormal.push(a.name + ' ' + (a.type === 'in' ? '上班' : '下班') + '：' + String(a.abnormalReason || '').slice(0, 40)); });
 
   var lines = ['📋 員工系統 ' + Utilities.formatDate(now, tz, 'M/d') + (evening ? ' 晚間' : ' 中午') + '彙整'];
   lines.push(noIn.length ? '\n⏰ 還沒打上班卡（' + noIn.length + '）\n' + noIn.join('、') : '\n✅ 今天該上班的人都打上班卡了');
