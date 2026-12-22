@@ -57,10 +57,12 @@ service cloud.firestore {
     // ── 打卡：員工只能打自己的卡、時間一定是伺服器現在時間；補打卡（自訂時間）只有主管 ──
     match /attendance/{id} {
       allow read: if isManager() || (isActive() && resource.data.uid == request.auth.uid);
-      allow create: if isManager()
+      // 主管可補登（manual），但補自己的卡只有區經理可以
+      allow create: if (isManager() && (newData().uid != request.auth.uid || isRegional()))
         || (isActive() && mine() && newData().createdAt == request.time && !('manual' in newData().keys())
             && newData().get('abnormalReason', '') is string && newData().get('abnormalReason', '').size() <= 200);
-      allow update, delete: if isManager();
+      allow update: if isManager();
+      allow delete: if isManager() && (resource.data.uid != request.auth.uid || isRegional());
     }
 
     // ── 假單：大家看得到（行事曆）；自己請自己的；核准、編輯、刪除只有主管 ──

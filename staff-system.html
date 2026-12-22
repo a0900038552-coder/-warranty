@@ -445,6 +445,7 @@
       <div class="card" id="emp-calendar-card" style="display:none;">
         <h3><button class="btn-ghost btn-sm" onclick="changeEmpCalMonth(-1)">‹ 上月</button> <span id="emp-cal-label"></span> <button class="btn-ghost btn-sm" onclick="changeEmpCalMonth(1)">下月 ›</button></h3>
         <div class="field"><label>選擇員工</label><select id="emp-cal-select" onchange="loadEmpAttendance()"></select></div>
+        <p class="hint">員工忘了打卡？點那一天就能直接補登上下班時間（會記下是誰、什麼時候補的），補完出勤天數和薪資就會算進去。</p>
         <div id="emp-attendance-list"><div class="empty">請選擇員工</div></div>
       </div>
     </section>
@@ -820,6 +821,22 @@
       <div class="field"><label>時間</label><input type="time" id="approve-checkin-time"></div>
     </div>
     <button class="btn-primary btn-block" onclick="confirmApproveCheckin()">核准並補上紀錄</button>
+  </div>
+</div>
+
+<!-- MODAL: 主管手動補登打卡 -->
+<div class="modal-bg" id="modal-manual-punch">
+  <div class="modal">
+    <button class="modal-close" onclick="closeModal('modal-manual-punch')">&times;</button>
+    <h3>補登打卡 · <span id="mp-title"></span></h3>
+    <div id="mp-list"></div>
+    <div class="rowline">
+      <div class="field"><label>上班時間</label><input type="time" id="mp-in"></div>
+      <div class="field"><label>下班時間</label><input type="time" id="mp-out"></div>
+    </div>
+    <div class="field"><label>原因（選填）</label><input type="text" id="mp-reason" maxlength="100" placeholder="例如：忘記打卡、手機沒電"></div>
+    <p class="hint">只填要補的那一個就好；已經有的卡不用再填。</p>
+    <button class="btn-primary btn-block" onclick="saveManualPunch()">補登</button>
   </div>
 </div>
 
@@ -3258,7 +3275,7 @@ function loadEmpAttendance(){
       snap.forEach(doc=>{
         const d = doc.data();
         const t = d.createdAt ? d.createdAt.toDate() : null;
-        if(t) empCalCache.push({ type:d.type, time:t, manual: d.manual||false, abnormal: !!d.abnormal });
+        if(t) empCalCache.push({ id:doc.id, type:d.type, time:t, manual: d.manual||false, abnormal: !!d.abnormal, manualBy: d.manualBy||'', note: d.distanceNote||'', reason: d.manualReason||'' });
       });
       renderEmpCalendar();
     }, ()=>{ document.getElementById('emp-attendance-list').innerHTML = '<div class="empty">讀取失敗，可能需要建立索引</div>'; });
@@ -3279,7 +3296,7 @@ function renderEmpCalendar(){
     const dayRecords = empCalCache.filter(r => r.time.getFullYear()===year && r.time.getMonth()===month && r.time.getDate()===day);
     const inRec = dayRecords.filter(r=>r.type==='in').sort((a,b)=>a.time-b.time)[0];
     const outRec = dayRecords.filter(r=>r.type==='out').sort((a,b)=>b.time-a.time)[0];
-    html += `<div class="cal-day"><div class="d-num">${day}</div>`;
+    html += `<div class="cal-day" style="cursor:pointer;" onclick="openManualPunch(${year},${month},${day})"><div class="d-num">${day}</div>`;
     if(inRec){
       const late = isLateClockIn(inRec.time);
       const bg = inRec.manual ? '#fef3c7' : (late?'#fee2e2':'#dcfce7');
@@ -3674,6 +3691,53 @@ function openApproveCheckinModal(reqId){
   document.getElementById('approve-checkin-type').value = 'in';
   document.getElementById('modal-approve-checkin').classList.add('active');
 }
+/* ---------- 主管手動補登打卡（員工打卡月曆點某一天）---------- */
+let mpDay = null;
+function openManualPunch(y, m, d){
+  const uid = document.getElementById('emp-cal-select').value;
+  const emp = employeesCache.find(e=>e.id===uid);
+  if(!emp) return;
+  if(emp.status === '離職'){ showToast('已離職的員工不能補登'); return; }
+  if(uid === CURRENT_USER.uid && !isRegional()){ showToast('自己的打卡要請區經理補登'); return; }
+  mpDay = { y, m, d, emp };
+  const pad = n => String(n).padStart(2,'0');
+  document.getElementById('mp-title').textContent = `${emp.name} ${m+1}/${d}`;
+  const recs = empCalCache.filter(r => r.time.getFullYear()===y && r.time.getMonth()===m && r.time.getDate()===d).sort((a,b)=>a.time-b.time);
+  document.getElementById('mp-list').innerHTML = recs.length ? recs.map(r=>`<div class="item"><div class="item-head"><strong>${r.type==='in'?'上班':'下班'} ${pad(r.time.getHours())}:${pad(r.time.getMinutes())}</strong>${r.manual?`<button class="btn-ghost btn-sm" onclick="deleteManualPunch('${r.id}')">刪除</button>`:''}</div>
+      <div class="item-meta">${r.manual ? escapeHtml(r.manualBy ? `${r.manualBy} 補登${r.reason?'：'+r.reason:''}` : (r.note||'補打卡')) : '員工自己打的卡'}</div></div>`).join('')
+    : '<div class="empty">這天沒有打卡紀錄</div>';
+  ['mp-in','mp-out','mp-reason'].forEach(id=> document.getElementById(id).value = '');
+  document.getElementById('modal-manual-punch').classList.add('active');
+}
+async function saveManualPunch(){
+  if(!mpDay) return;
+  const { y, m, d, emp } = mpDay;
+  const tin = document.getElementById('mp-in').value, tout = document.getElementById('mp-out').value;
+  const reason = document.getElementById('mp-reason').value.trim().slice(0,100);
+  if(!tin && !tout){ showToast('請填上班或下班時間'); return; }
+  if(tin && tout && tout <= tin){ showToast('下班時間要比上班晚'); return; }
+  const at = hm => { const [hh, mm] = hm.split(':').map(Number); return new Date(y, m, d, hh, mm, 0); };
+  if((tin && at(tin) > new Date()) || (tout && at(tout) > new Date())){ showToast('不能補登還沒到的時間'); return; }
+  const mk = (type, hm) => ({ uid: emp.id, name: emp.name, store: emp.store, type, manual: true,
+      distanceNote: '主管手動補登', manualReason: reason, manualBy: CURRENT_USER.name, manualByUid: CURRENT_USER.uid,
+      manualAt: firebase.firestore.FieldValue.serverTimestamp(),
+      createdAt: firebase.firestore.Timestamp.fromDate(at(hm)) });
+  try{
+    const batch = db.batch();
+    if(tin) batch.set(db.collection('attendance').doc(), mk('in', tin));
+    if(tout) batch.set(db.collection('attendance').doc(), mk('out', tout));
+    await batch.commit();
+    closeModal('modal-manual-punch');
+    showToast('已補登，出勤和薪資會算進去');
+  }catch(e){ showToast('補登失敗：' + e.message); }
+}
+async function deleteManualPunch(id){
+  const ok = await askSafe('確定刪除這筆補登的打卡？');
+  if(!ok) return;
+  try{ await db.collection('attendance').doc(id).delete(); closeModal('modal-manual-punch'); showToast('已刪除'); }
+  catch(e){ showToast('刪除失敗：' + e.message); }
+}
+
 function confirmApproveCheckin(){
   const reqId = document.getElementById('approve-checkin-req-id').value;
   const date = document.getElementById('approve-checkin-date').value;
@@ -3686,7 +3750,7 @@ function confirmApproveCheckin(){
 
   db.collection('attendance').add({
     uid: req.uid, name: req.name, store: req.store, type,
-    manual: true, distanceNote: '申請補打卡（經核准）',
+    manual: true, distanceNote: '申請補打卡（經核准）', manualBy: CURRENT_USER.name, manualByUid: CURRENT_USER.uid, manualAt: firebase.firestore.FieldValue.serverTimestamp(),
     createdAt: firebase.firestore.Timestamp.fromDate(dt)
   }).then(()=>{
     return db.collection('staff_requests').doc(reqId).update({ status:'approved', processedBy: CURRENT_USER.name, processedAt: firebase.firestore.FieldValue.serverTimestamp() });

@@ -115,6 +115,7 @@ GAS `backupFirestore()` 每月 1 號 03:00 把資料表備份到 Google Drive。
 - `employees`, `attendance`, `store_settings` — 打卡（`checkin.html`）與員工系統
   - `employees.weeklyOff`：固定休假日，數字陣列（0=週日…6=週六），這些日子不算沒打卡
   - `attendance.viaWifi`（是否連店內 WiFi）、`abnormal`／`abnormalReason`（不在店內 WiFi 也不在店附近仍打卡，原因最多 200 字）
+  - `attendance.manual`（補打卡／主管補登）、`manualBy`／`manualByUid`（誰補的）、`manualAt`（補登時間）、`manualReason`（原因）；店長不能補登自己的卡，只有區經理可以
   - `store_settings.authorizedIPs`：店內 WiFi 對外 IP，可多個（舊欄位 `authorizedIP` 仍會一起看）
   - `announcements.important`：重要公告（置頂、員工登入先跳出）；只記 `reads`，2026-12 起不再用 `confirms`（簽名）
   - `leave_requests.type` 可用：排休調整（畫面顯示「休假」）、特休、補休、事假、病假、生理假、公假、婚假、喪假、其他；主管幫員工排的假直接 `approved`，並記 `scheduledBy`（主管名字）
