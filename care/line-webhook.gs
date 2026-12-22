@@ -3388,6 +3388,17 @@ function staffOvertimeLines_(emps, now) {
   var shifts = staffQuery_('shifts', { fieldFilter: { field: { fieldPath: 'date' }, op: 'GREATER_THAN_OR_EQUAL', value: { stringValue: month + '-01' } } }, 1000);
   var otReq = staffQuery_('staff_requests', staffEq_('category', '加班'), 300)
     .filter(function (r) { return r.status === 'approved' && String(r.otDate || '').slice(0, 7) === month; });
+  // 補休帳戶：今年存入（comp_leave 合計）－ 今年核准的補休假時數（有填 hours 用它，不然每天 8 小時）
+  var year = month.slice(0, 4);
+  var compIn = staffQuery_('comp_leave', { fieldFilter: { field: { fieldPath: 'date' }, op: 'GREATER_THAN_OR_EQUAL', value: { stringValue: year + '-01-01' } } }, 1000)
+    .filter(function (c) { return String(c.date || '').slice(0, 4) === year; });
+  var compUsed = staffQuery_('leave_requests', staffEq_('type', '補休'), 500)
+    .filter(function (l) { return l.status === 'approved' && String(l.start || '').slice(0, 4) === year; });
+  var leaveH = function (l) {
+    if (typeof l.hours === 'number' && l.hours > 0) return l.hours;
+    var d = Math.round((new Date(l.end + 'T00:00:00Z') - new Date(l.start + 'T00:00:00Z')) / 86400000) + 1;
+    return Math.max(d, 1) * 8;
+  };
   var shiftEnd = {};
   shifts.forEach(function (sh) { if (/^\d{2}:\d{2}$/.test(sh.end || '')) shiftEnd[sh.uid + '_' + sh.date] = sh.end; });
   var lastOut = {};   // uid_日期 → 當天最晚的下班卡
@@ -3408,15 +3419,28 @@ function staffOvertimeLines_(emps, now) {
       var m = Math.floor((lastOut[k] - new Date(date + 'T' + (end.length === 4 ? '0' + end : end) + ':00+08:00')) / 60000);
       if (m > 0) { mins += m; days++; }
     });
-    var reqH = otReq.filter(function (r) { return r.uid === e._id; }).reduce(function (t, r) { return t + (Number(r.otHours) || 0); }, 0);
-    if (mins > 0 || reqH > 0) rows.push({ name: e.name, mins: mins, days: days, reqH: reqH });
+    var mineReq = otReq.filter(function (r) { return r.uid === e._id; });
+    var sumH = function (arr) { return arr.reduce(function (t, r) { return t + (Number(r.otHours) || 0); }, 0); };
+    var compH = sumH(mineReq.filter(function (r) { return r.otChoice !== 'pay'; }));
+    var payH = sumH(mineReq.filter(function (r) { return r.otChoice === 'pay'; }));
+    var earned = compIn.filter(function (c) { return c.uid === e._id; }).reduce(function (t, c) { return t + (Number(c.hours) || 0); }, 0);
+    var used = compUsed.filter(function (l) { return l.uid === e._id; }).reduce(function (t, l) { return t + leaveH(l); }, 0);
+    var hasComp = earned !== 0 || used !== 0;
+    if (mins > 0 || compH > 0 || payH > 0 || hasComp)
+      rows.push({ name: e.name, mins: mins, days: days, compH: compH, payH: payH, left: hasComp ? Math.round((earned - used) * 10) / 10 : null });
   });
-  if (!rows.length) return '\n⏱ 本月加班：目前沒有人超過下班時間';
+  if (!rows.length) return '\n⏱ 本月加班：目前沒有人超過下班時間，也沒有核准的加班';
   rows.sort(function (a, b) { return b.mins - a.mins; });
-  return '\n⏱ 本月加班（' + Number(month.slice(5)) + '/1 起，打卡超過下班時間）\n' + rows.map(function (r) {
+  return '\n⏱ 本月加班與補休（' + Number(month.slice(5)) + '/1 起）\n' + rows.map(function (r) {
     var h = r.mins >= 60 ? '（約 ' + Math.round(r.mins / 6) / 10 + ' 小時）' : '';
-    return r.name + ' ' + r.mins + ' 分鐘' + h + (r.days ? '，' + r.days + ' 天' : '') + (r.reqH ? '｜已核准加班申請 ' + r.reqH + ' 小時' : '');
-  }).join('\n') + '\n（正職以 ' + offHM + ' 為下班時間、PT 以排班時間；早到不算）';
+    var parts = [];
+    if (r.compH) parts.push('換補休 ' + r.compH + ' 小時');
+    if (r.payH) parts.push('領加班費 ' + r.payH + ' 小時');
+    var sub = [];
+    if (parts.length) sub.push('核准加班：' + parts.join('、'));
+    if (r.left !== null) sub.push('補休剩 ' + r.left + ' 小時');
+    return r.name + (r.mins > 0 ? ' 打卡超時 ' + r.mins + ' 分鐘' + h + '（' + r.days + ' 天）' : '') + (sub.length ? '\n　' + sub.join('｜') : '');
+  }).join('\n') + '\n（打卡超時：正職以 ' + offHM + ' 為下班時間、PT 以排班時間，早到不算。核准＝本月核准的加班申請；補休剩＝今年存入－已請補休）';
 }
 
 // 手機行事曆訂閱：網址帶一組亂碼（存在 private_settings/ics，只有主管讀得到，網頁上可換新）
