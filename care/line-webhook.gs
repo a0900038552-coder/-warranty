@@ -3368,9 +3368,55 @@ function staffDigestText_(preview) {
   if (abnormal.length) lines.push('\n⚠ 異常打卡（不在店內 WiFi／店附近）\n' + abnormal.join('\n'));
   if (pendingLeaves.length) lines.push('\n🗓 待審假單 ' + pendingLeaves.length + ' 張：' + pendingLeaves.slice(0, 8).map(function (l) { return l.name + ' ' + l.type + ' ' + l.start.slice(5); }).join('、'));
   if (pendingReq.length) lines.push('\n📋 待審申請（補打卡等）' + pendingReq.length + ' 件');
+  var ot = staffOvertimeLines_(emps, now);
+  if (ot) lines.push(ot);
   if (mails.length) lines.push('\n✉️ 員工反映未讀 ' + mails.length + ' 封：' + mails.slice(0, 5).map(function (m) { return m.senderName + '「' + String(m.title || '').slice(0, 15) + '」'; }).join('、'));
   lines.push('\n打開員工系統：' + STAFF_URL);
   return lines.join('\n');
+}
+
+// 本月加班分鐘數（每日彙整用）
+// 打卡推算：每天最晚的下班卡，超過「下班時間」的分鐘數（正職看指令碼屬性 STAFF_OFF_TIME，預設 21:00；PT 看當天排班的下班時間）
+// 早到不算；沒打下班卡的那天不算。另外列出本月已核准的加班申請時數，給老闆對照。
+function staffOvertimeLines_(emps, now) {
+  var tz = 'Asia/Taipei';
+  var month = Utilities.formatDate(now, tz, 'yyyy-MM');
+  var offHM = String(PropertiesService.getScriptProperties().getProperty('STAFF_OFF_TIME') || '21:00');
+  if (!/^\d{1,2}:\d{2}$/.test(offHM)) offHM = '21:00';
+  var monthStart = new Date(month + '-01T00:00:00+08:00');
+  var att = staffQuery_('attendance', { fieldFilter: { field: { fieldPath: 'createdAt' }, op: 'GREATER_THAN_OR_EQUAL', value: { timestampValue: monthStart.toISOString() } } }, 3000);
+  var shifts = staffQuery_('shifts', { fieldFilter: { field: { fieldPath: 'date' }, op: 'GREATER_THAN_OR_EQUAL', value: { stringValue: month + '-01' } } }, 1000);
+  var otReq = staffQuery_('staff_requests', staffEq_('category', '加班'), 300)
+    .filter(function (r) { return r.status === 'approved' && String(r.otDate || '').slice(0, 7) === month; });
+  var shiftEnd = {};
+  shifts.forEach(function (sh) { if (/^\d{2}:\d{2}$/.test(sh.end || '')) shiftEnd[sh.uid + '_' + sh.date] = sh.end; });
+  var lastOut = {};   // uid_日期 → 當天最晚的下班卡
+  att.forEach(function (a) {
+    if (a.type !== 'out' || !(a.createdAt instanceof Date)) return;
+    var k = a.uid + '_' + Utilities.formatDate(a.createdAt, tz, 'yyyy-MM-dd');
+    if (!lastOut[k] || a.createdAt > lastOut[k]) lastOut[k] = a.createdAt;
+  });
+  var rows = [];
+  emps.forEach(function (e) {
+    var pt = (e.employType || 'fulltime') === 'parttime';
+    var mins = 0, days = 0;
+    Object.keys(lastOut).forEach(function (k) {
+      if (k.indexOf(e._id + '_') !== 0) return;
+      var date = k.slice(e._id.length + 1);
+      var end = pt ? shiftEnd[k] : offHM;
+      if (!end) return;                                   // PT 那天沒排班就不算
+      var m = Math.floor((lastOut[k] - new Date(date + 'T' + (end.length === 4 ? '0' + end : end) + ':00+08:00')) / 60000);
+      if (m > 0) { mins += m; days++; }
+    });
+    var reqH = otReq.filter(function (r) { return r.uid === e._id; }).reduce(function (t, r) { return t + (Number(r.otHours) || 0); }, 0);
+    if (mins > 0 || reqH > 0) rows.push({ name: e.name, mins: mins, days: days, reqH: reqH });
+  });
+  if (!rows.length) return '\n⏱ 本月加班：目前沒有人超過下班時間';
+  rows.sort(function (a, b) { return b.mins - a.mins; });
+  return '\n⏱ 本月加班（' + Number(month.slice(5)) + '/1 起，打卡超過下班時間）\n' + rows.map(function (r) {
+    var h = r.mins >= 60 ? '（約 ' + Math.round(r.mins / 6) / 10 + ' 小時）' : '';
+    return r.name + ' ' + r.mins + ' 分鐘' + h + (r.days ? '，' + r.days + ' 天' : '') + (r.reqH ? '｜已核准加班申請 ' + r.reqH + ' 小時' : '');
+  }).join('\n') + '\n（正職以 ' + offHM + ' 為下班時間、PT 以排班時間；早到不算）';
 }
 
 // 手機行事曆訂閱：網址帶一組亂碼（存在 private_settings/ics，只有主管讀得到，網頁上可換新）
