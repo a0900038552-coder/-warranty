@@ -3474,7 +3474,7 @@ function staffIcs_(k) {
   var stamp = Utilities.formatDate(now, 'UTC', "yyyyMMdd'T'HHmmss'Z'");
   var ev = [];
   leaves.forEach(function (l) {
-    var type = l.type === '排休調整' ? '休' : l.type;
+    var type = '休假';   // 共用的假表不顯示假別（補休、病假等是個人的）
     ev.push(['BEGIN:VEVENT', 'UID:leave-' + l._id + '@gmfix.com.tw', 'DTSTAMP:' + stamp,
       'DTSTART;VALUE=DATE:' + d8(l.start), 'DTEND;VALUE=DATE:' + next(l.end),
       'SUMMARY:' + esc(l.name + ' ' + type + (l.hours ? ' ' + l.hours + 'h' : '')), 'DESCRIPTION:' + esc(l.store), 'TRANSP:TRANSPARENT', 'END:VEVENT'].join('\r\n'));
