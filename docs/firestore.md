@@ -112,7 +112,7 @@ GAS `backupFirestore()` 每月 1 號 03:00 把資料表備份到 Google Drive。
 
 ## 專案 `warranty-system-4d18d`（舊）
 - `warranty_records` — 舊保固系統（`warranty-system.html`），1 萬多筆，之後要匯入 `care-warranty/records`
-- `employees`, `attendance`, `store_settings` — 打卡（`checkin.html`）與員工系統
+- `employees`, `attendance`, `store_settings` — 打卡與員工系統（`staff-system.html`）
   - `employees.weeklyOff`：固定休假日，數字陣列（0=週日…6=週六），這些日子不算沒打卡
   - `attendance.viaWifi`（是否連店內 WiFi）、`abnormal`／`abnormalReason`（不在店內 WiFi 也不在店附近仍打卡，原因最多 200 字）
   - `attendance.manual`（補打卡／主管補登）、`manualBy`／`manualByUid`（誰補的）、`manualAt`（補登時間）、`manualReason`（原因）；店長不能補登自己的卡，只有區經理可以
