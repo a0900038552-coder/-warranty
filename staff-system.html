@@ -100,9 +100,6 @@
   .stepper .qty{min-width:26px;text-align:center;font-weight:800;font-size:16px;font-variant-numeric:tabular-nums;}
   .stock-low .stock-name{color:var(--copper);}
 
-  .cat-tabs{display:flex;flex-wrap:wrap;gap:6px;margin-bottom:14px;}
-  .cat-tabs button{background:#fff;border:1px solid var(--line);color:var(--ink);padding:6px 14px;font-size:13px;font-weight:600;border-radius:99px;}
-  .cat-tabs button.active{background:var(--ink);color:#fff;border-color:var(--ink);}
 
   .empty{text-align:center;color:var(--mute);font-size:14px;padding:30px 10px;}
   .late-tag{color:var(--copper);font-weight:bold;}
@@ -225,7 +222,6 @@
       <button id="tab-checkin" onclick="switchTab('checkin')">🕐 打卡</button>
       <button id="tab-requests" onclick="switchTab('requests')">📋 申請專區</button>
       <button id="tab-mail" onclick="switchTab('mail')">✉️ 內部信件</button>
-      <button id="tab-inv" onclick="switchTab('inv')" style="display:none;">📦 庫存管理</button><!-- 2026-12 停用：庫存改用正航，資料保留 -->
       <button id="tab-staff" onclick="switchTab('staff')" style="display:none;">👤 員工管理</button>
       <button id="tab-payroll" onclick="switchTab('payroll')" style="display:none;">💰 薪資管理</button>
       <button id="tab-mypay" onclick="switchTab('mypay')">🧾 我的薪資單</button>
@@ -240,11 +236,6 @@
         <div class="field"><label>內容</label><textarea id="ann-content" rows="3" placeholder="公告內容"></textarea></div>
         <div class="field"><label>附件 PDF（選填，檔案請控制在 700KB 內）</label><input type="file" id="ann-pdf" accept="application/pdf"></div>
         <div class="field"><label>外部連結（選填，可貼多個，一行一個網址）</label><textarea id="ann-link" rows="3" placeholder="https://drive.google.com/...&#10;https://drive.google.com/..."></textarea></div>
-        <div class="field">
-          <label>或直接上傳到 Google 雲端硬碟（可一次選多個檔案，沒有 700KB 限制，會自動加進上面的連結欄位）</label>
-          <input type="file" id="ann-drive-file" multiple>
-          <button class="btn-ghost btn-block" style="margin-top:6px;" onclick="uploadToDriveAndFillLink('ann-drive-file','ann-link', this)">☁️ 上傳到雲端硬碟</button>
-        </div>
         <div class="field"><label>發送對象</label>
           <select id="ann-target">
             <option value="全部">全部分店</option>
@@ -356,12 +347,6 @@
         <div id="ics-status"><div class="empty">載入中…</div></div>
       </div>
       <div class="card"><h3>本店申請紀錄</h3><div id="leave-list"><div class="empty">載入中…</div></div></div>
-      <div class="card">
-        <h3>Google 帳號連結（上傳附件、舊的 Google 日曆同步）</h3>
-        <p style="font-size:12px;color:var(--ink-soft);margin-top:-6px;">要看假表建議改用上面的「手機行事曆訂閱」。這個連結只有上傳附件到雲端硬碟、或還想同步舊的 Google 日曆時才需要。</p>
-        <button class="btn-ghost btn-block" id="google-connect-btn" onclick="connectGoogleAccount()">🔗 連結 Google 帳號</button>
-        <div id="google-connect-status" class="item-meta" style="margin-top:6px;"></div>
-      </div>
     </section>
 
     <!-- TODO PANEL -->
@@ -388,10 +373,6 @@
       </div>
       <div class="card" id="my-todo-empty-card">
         <div class="empty">目前沒有待辦事項</div>
-      </div>
-      <div class="card" id="team-todo-card" style="display:none;">
-        <h3>員工待辦事項總覽（本月未完成打卡）</h3>
-        <div id="team-todo-list"><div class="empty">載入中…</div></div>
       </div>
       <div class="card" id="team-ann-todo-card" style="display:none;">
         <h3>誰還沒讀公告</h3>
@@ -425,7 +406,6 @@
           <button class="btn-bad" id="clock-out-btn" onclick="doClockAction('out')" disabled>下班打卡</button>
         </div>
         <button class="btn-ghost btn-block" style="margin-top:8px;" onclick="checkWifiGate()">🔄 重新檢查連線</button>
-        <a href="checkin.html" style="display:block;text-align:center;font-size:12px;color:var(--copper-dark);margin-top:10px;">📱 開啟獨立打卡機頁面（適合放平板/店裡電腦當專用打卡機）</a>
       </div>
 
       <div class="card">
@@ -458,8 +438,6 @@
           <select id="req-category" onchange="toggleResignDateField()">
             <option value="補打卡">補打卡</option>
             <option value="加班">加班（換補休或領加班費）</option>
-            <option value="薪資條">薪資條</option>
-            <option value="生日禮金">生日禮金</option>
             <option value="自願離職">自願離職</option>
           </select>
         </div>
@@ -499,7 +477,7 @@
           </div>
           <p class="hint" style="margin-top:0;">補休當年 12/31 前沒休完，會折成加班費發給你。</p>
         </div>
-        <div class="field" id="req-details-field"><label>說明</label><textarea id="req-details" rows="2" placeholder="例：補打卡請寫明日期與上/下班；薪資條請寫明月份"></textarea></div>
+        <div class="field" id="req-details-field"><label>說明</label><textarea id="req-details" rows="2" placeholder="例：補打卡請寫明日期與上/下班"></textarea></div>
         <button class="btn-primary btn-block" onclick="submitStaffRequest()">送出申請</button>
       </div>
 
@@ -536,11 +514,6 @@
         <div class="field"><label>內容</label><textarea id="mail-content" rows="8" style="min-height:180px;" placeholder="請輸入內容…"></textarea></div>
         <div class="field"><label>上傳照片（選填，檔案請控制在 700KB 內）</label><input type="file" id="mail-photo" accept="image/*"></div>
         <div class="field"><label>附件連結（選填，例如 Google 雲端硬碟的 PDF 或圖片）</label><input id="mail-link" placeholder="https://drive.google.com/..."></div>
-        <div class="field">
-          <label>或直接上傳到 Google 雲端硬碟（沒有大小限制，會自動填入上面的連結）</label>
-          <input type="file" id="mail-drive-file">
-          <button class="btn-ghost btn-block" style="margin-top:6px;" onclick="uploadToDriveAndFillLink('mail-drive-file','mail-link', this)">☁️ 上傳到雲端硬碟</button>
-        </div>
         <button class="btn-primary btn-block" onclick="sendInternalMail()">送出</button>
       </div>
 
@@ -551,42 +524,6 @@
     </section>
 
     <!-- INVENTORY PANEL -->
-    <section id="panel-inv" class="panel">
-      <div class="card">
-        <h3>庫存總覽 · <span id="inv-store-label"></span></h3>
-        <p style="font-size:12px;color:var(--ink-soft);margin-top:-6px;">點 + / − 直接調整數量，不用開視窗打字</p>
-        <div class="cat-tabs" id="cat-tabs"></div>
-        <div id="inv-list"><div class="empty">載入中…</div></div>
-        <button class="btn-ghost btn-block" style="margin-top:12px" onclick="openAddItemModal()">+ 新增料件品項</button>
-      </div>
-      <div class="card"><h3>異動紀錄</h3><div id="inv-log"><div class="empty">尚無紀錄</div></div></div>
-
-      <div class="card">
-        <h3>調料申請</h3>
-        <p style="font-size:12px;color:var(--ink-soft);margin-top:-6px;">向其他分店調借料件</p>
-        <div class="field"><label>日期</label><input type="date" id="xfer-date"></div>
-        <div class="field"><label>型號</label><input id="xfer-model" placeholder="例：iPhone 11 螢幕"></div>
-        <div class="field"><label>向哪個分店調借</label><select id="xfer-store"></select></div>
-        <button class="btn-good btn-block" onclick="submitTransferRequest()">申請</button>
-      </div>
-
-      <div class="card">
-        <h3>我的調料申請紀錄</h3>
-        <div id="my-transfer-list"><div class="empty">載入中…</div></div>
-      </div>
-
-      <div class="card" id="transfer-pending-card" style="display:none;">
-        <h3>申請紀錄（待處理，本店被調借）</h3>
-        <div id="transfer-pending-list"><div class="empty">尚無申請</div></div>
-      </div>
-
-      <div class="card" id="transfer-settled-card" style="display:none;">
-        <h3>核銷紀錄</h3>
-        <div id="transfer-settled-list"><div class="empty">尚無紀錄</div></div>
-      </div>
-    </section>
-
-    <!-- STAFF MANAGEMENT PANEL -->
     <section id="panel-staff" class="panel">
       <div class="card" id="pending-accounts-card">
         <h3>待審核新帳號</h3>
@@ -673,15 +610,6 @@
             <div class="field" style="margin-bottom:4px;"><label>休息日出勤時數（累進：前2hr×1.34、3~8hr×1.67、超過8hr更高）</label><input type="number" min="0" value="0" id="ot-h3" oninput="updatePayrollTotals()"></div>
             <div class="field" style="margin-bottom:0;"><label>例假日／國定假日出勤天數（加發一日工資，底薪÷30）</label><input type="number" min="0" value="0" id="ot-holiday-days" oninput="updatePayrollTotals()"></div>
           </div>
-
-          <div class="item">
-            <div class="item-head"><strong>績效評分</strong></div>
-            <div id="pr-score-fields"></div>
-            <div class="item-meta" style="margin-top:6px;">加權總分：<span id="pr-total-score" class="mono">0</span> 分</div>
-          </div>
-
-          <div class="field"><label>本月獎金基準（元）</label><input type="number" id="pr-bonus-base" value="0" onchange="updatePayrollTotals()"></div>
-          <div class="item"><div class="item-head"><strong>績效獎金（依總分比例發放）</strong><span class="mono" id="pr-bonus"></span></div><div class="item-meta" id="pr-bonus-tier"></div></div>
 
           <div class="field"><label>本月毛利（元）</label><input type="number" id="pr-gross-profit" value="0" onchange="updatePayrollTotals()" oninput="updatePayrollTotals()"></div>
           <div class="item"><div class="item-head"><strong>業績分紅（毛利達11萬門檻）</strong><span class="mono" id="pr-profit-bonus"></span></div><div class="item-meta" id="pr-profit-bonus-note"></div></div>
@@ -887,23 +815,6 @@
   </div>
 </div>
 
-<!-- MODAL: add item -->
-<div class="modal-bg" id="modal-additem">
-  <div class="modal">
-    <button class="modal-close" onclick="closeModal('modal-additem')">&times;</button>
-    <h3>新增料件品項</h3>
-    <div class="field"><label>品項名稱</label><input id="new-item-name" placeholder="例如：iPhone 13 螢幕總成（原廠）"></div>
-    <div class="field"><label>分類</label>
-      <select id="new-item-cat"><option>螢幕總成</option><option>電池</option><option>尾插排線</option><option>主機板料件</option><option>其他</option></select>
-    </div>
-    <div class="rowline">
-      <div class="field"><label>初始庫存</label><input type="number" id="new-item-qty" value="0" min="0"></div>
-      <div class="field"><label>安全庫存</label><input type="number" id="new-item-min" value="2" min="0"></div>
-    </div>
-    <button class="btn-primary btn-block" onclick="confirmAddItem()">新增</button>
-  </div>
-</div>
-
 <!-- MODAL: payslip view (staff) -->
 <div class="modal-bg" id="modal-payslip">
   <div class="modal">
@@ -949,233 +860,8 @@ firebase.initializeApp(firebaseConfig);
 const auth = firebase.auth();
 const db = firebase.firestore();
 
-/* ---------- Google 雲端硬碟上傳／日曆同步（共用同一組授權） ---------- */
-const DRIVE_CLIENT_ID = '668779704922-bi6hnutrnbsbdgpskjs3aadkf43eakh0.apps.googleusercontent.com';
-const GOOGLE_SCOPE = 'https://www.googleapis.com/auth/drive.file https://www.googleapis.com/auth/calendar.events';
-const LEAVE_CALENDAR_ID = '5d90e06a827dc4daebaf9fa575da3ceb08dd0289568c470184e95d24b0255237@group.calendar.google.com';
-const GOOGLE_REDIRECT_URI = window.location.origin + window.location.pathname; // 一定要跟這個網址完全一致地登記在「已授權的重新導向URI」
-let driveAccessToken = null;
-
-/* 改成「整頁跳轉」做 Google 授權，不再用彈出視窗——
-   手機／平板瀏覽器對彈出視窗的處理方式差異很大，整頁跳轉是唯一在所有裝置上都可靠的做法 */
-(function captureTokenFromUrlHash(){
-  if(window.location.hash && window.location.hash.includes('access_token')){
-    const params = new URLSearchParams(window.location.hash.slice(1));
-    const token = params.get('access_token');
-    if(token){
-      driveAccessToken = token;
-      console.log('已從網址列自動撈到 Google 授權通行證');
-    }
-    history.replaceState(null, '', window.location.pathname + window.location.search);
-  }
-})();
-
-function redirectToGoogleAuth(){
-  const params = new URLSearchParams({
-    client_id: DRIVE_CLIENT_ID,
-    redirect_uri: GOOGLE_REDIRECT_URI,
-    response_type: 'token',
-    scope: GOOGLE_SCOPE,
-    include_granted_scopes: 'true',
-    prompt: 'consent'
-  });
-  window.location.href = 'https://accounts.google.com/o/oauth2/v2/auth?' + params.toString();
-}
-
-function getDriveAccessToken(){
-  if(driveAccessToken) return Promise.resolve(driveAccessToken);
-  return Promise.reject(new Error('尚未連結 Google 帳號，請先點「🔗 連結 Google 帳號」完成授權'));
-}
-
-const DRIVE_UPLOAD_FOLDER_NAME = '復原者內部系統上傳';
-let driveUploadFolderId = null;
-
-async function getOrCreateUploadFolder(token){
-  if(driveUploadFolderId) return driveUploadFolderId;
-
-  const query = encodeURIComponent(`mimeType='application/vnd.google-apps.folder' and name='${DRIVE_UPLOAD_FOLDER_NAME}' and trashed=false`);
-  const searchRes = await fetch(`https://www.googleapis.com/drive/v3/files?q=${query}&fields=files(id,name)`, {
-    headers: { Authorization: 'Bearer ' + token }
-  });
-  if(searchRes.ok){
-    const searchData = await searchRes.json();
-    if(searchData.files && searchData.files.length > 0){
-      driveUploadFolderId = searchData.files[0].id;
-      return driveUploadFolderId;
-    }
-  }
-
-  // 找不到就新建一個
-  const createRes = await fetch('https://www.googleapis.com/drive/v3/files?fields=id', {
-    method: 'POST',
-    headers: { Authorization: 'Bearer ' + token, 'Content-Type': 'application/json' },
-    body: JSON.stringify({ name: DRIVE_UPLOAD_FOLDER_NAME, mimeType: 'application/vnd.google-apps.folder' })
-  });
-  if(!createRes.ok) throw new Error('建立雲端硬碟資料夾失敗（'+createRes.status+'）');
-  const created = await createRes.json();
-  driveUploadFolderId = created.id;
-  return driveUploadFolderId;
-}
-
-async function uploadFileToDrive(file){
-  const token = await getDriveAccessToken();
-  const folderId = await getOrCreateUploadFolder(token);
-  const metadata = { name: file.name, mimeType: file.type, parents: [folderId] };
-  const form = new FormData();
-  form.append('metadata', new Blob([JSON.stringify(metadata)], { type:'application/json' }));
-  form.append('file', file);
-
-  const uploadRes = await fetch('https://www.googleapis.com/upload/drive/v3/files?uploadType=multipart&fields=id', {
-    method: 'POST',
-    headers: { Authorization: 'Bearer ' + token },
-    body: form
-  });
-  if(!uploadRes.ok) throw new Error('上傳失敗（'+uploadRes.status+'）');
-  const uploaded = await uploadRes.json();
-
-  // 設成「知道連結的人可檢視」，其他員工才打得開
-  await fetch(`https://www.googleapis.com/drive/v3/files/${uploaded.id}/permissions`, {
-    method: 'POST',
-    headers: { Authorization: 'Bearer ' + token, 'Content-Type': 'application/json' },
-    body: JSON.stringify({ role: 'reader', type: 'anyone' })
-  });
-
-  return `https://drive.google.com/file/d/${uploaded.id}/view?usp=sharing`;
-}
-
-async function checkGrantedScopes(){
-  try{
-    const res = await fetch(`https://www.googleapis.com/oauth2/v3/tokeninfo?access_token=${driveAccessToken}`);
-    const data = await res.json();
-    console.log('目前通行證實際擁有的權限範圍', data);
-    const scopes = data.scope || '';
-    const hasCalendar = scopes.includes('calendar');
-    const hasDrive = scopes.includes('drive');
-    alert(
-      '✅ Google 帳號已連結成功！\n\n' +
-      '這組通行證實際擁有的權限：\n' +
-      (hasCalendar ? '✅ 日曆權限：有\n' : '❌ 日曆權限：沒有拿到！這就是 403 的原因\n') +
-      (hasDrive ? '✅ 雲端硬碟權限：有\n' : '❌ 雲端硬碟權限：沒有拿到\n') +
-      '\n完整範圍：' + scopes
-    );
-  }catch(e){
-    console.error('查詢權限範圍失敗', e);
-    alert('✅ 已連結，但查詢實際權限範圍時發生錯誤：' + e.message);
-  }
-}
-
-function connectGoogleAccount(){
-  // 直接整頁導向 Google 授權頁面，完成後會自動帶著通行證跳轉回這一頁
-  // （enterApp 裡已經有偵測邏輯，回來後會自動顯示「已連結」）
-  redirectToGoogleAuth();
-}
-
-async function uploadToDriveAndFillLink(fileInputId, linkInputId, btn){
-  const fileInput = document.getElementById(fileInputId);
-  const files = Array.from(fileInput.files || []);
-  if(files.length === 0){ showToast("請先選擇要上傳的檔案"); return; }
-  const linkEl = document.getElementById(linkInputId);
-  const originalText = btn.textContent;
-  btn.disabled = true;
-  let successCount = 0;
-  try{
-    for(let i=0; i<files.length; i++){
-      btn.textContent = `上傳中…（${i+1}/${files.length}）`;
-      try{
-        const link = await uploadFileToDrive(files[i]);
-        const existing = linkEl.value.trim();
-        linkEl.value = existing ? existing + '\n' + link : link;
-        successCount++;
-      }catch(e){
-        showToast(`「${files[i].name}」上傳失敗：`+(e.message||e.error||''));
-      }
-    }
-    fileInput.value = '';
-    if(successCount > 0) showToast(`已上傳 ${successCount} 個檔案到 Google 雲端硬碟`);
-  }finally{
-    btn.disabled = false; btn.textContent = originalText;
-  }
-}
-
-/* ---------- Google 日曆同步（排休/請假/公休） ---------- */
-function addOneDay(dateStr){
-  const d = new Date(dateStr);
-  d.setDate(d.getDate()+1);
-  return `${d.getFullYear()}-${String(d.getMonth()+1).padStart(2,'0')}-${String(d.getDate()).padStart(2,'0')}`;
-}
-
-async function createCalendarEvent(summary, startDate, endDate){
-  const token = await getDriveAccessToken();
-  const res = await fetch(`https://www.googleapis.com/calendar/v3/calendars/${encodeURIComponent(LEAVE_CALENDAR_ID)}/events`, {
-    method: 'POST',
-    headers: { Authorization: 'Bearer ' + token, 'Content-Type': 'application/json' },
-    body: JSON.stringify({
-      summary,
-      start: { date: startDate },
-      end: { date: addOneDay(endDate) } // Google 日曆全天活動的結束日是「隔一天」
-    })
-  });
-  if(!res.ok) throw new Error('建立日曆活動失敗（'+res.status+'）');
-  const data = await res.json();
-  return data.id;
-}
-
-async function updateCalendarEvent(eventId, summary, startDate, endDate){
-  const token = await getDriveAccessToken();
-  const res = await fetch(`https://www.googleapis.com/calendar/v3/calendars/${encodeURIComponent(LEAVE_CALENDAR_ID)}/events/${eventId}`, {
-    method: 'PATCH',
-    headers: { Authorization: 'Bearer ' + token, 'Content-Type': 'application/json' },
-    body: JSON.stringify({
-      summary,
-      start: { date: startDate },
-      end: { date: addOneDay(endDate) }
-    })
-  });
-  if(!res.ok) throw new Error('更新日曆活動失敗（'+res.status+'）');
-}
-
-async function deleteCalendarEvent(eventId){
-  const token = await getDriveAccessToken();
-  await fetch(`https://www.googleapis.com/calendar/v3/calendars/${encodeURIComponent(LEAVE_CALENDAR_ID)}/events/${eventId}`, {
-    method: 'DELETE',
-    headers: { Authorization: 'Bearer ' + token }
-  }); // 404（活動已不存在）也視為成功，不特別擋錯誤
-}
-
-/* 假單核准／編輯／刪除時，同步寫入或更新 Google 日曆 */
-async function syncLeaveCalendar(leaveId, leaveData){
-  try{
-    const summary = `${leaveData.name}（${leaveData.type}）`;
-    if(leaveData.calendarEventId){
-      await updateCalendarEvent(leaveData.calendarEventId, summary, leaveData.start, leaveData.end);
-    } else {
-      const eventId = await createCalendarEvent(summary, leaveData.start, leaveData.end);
-      await db.collection('leave_requests').doc(leaveId).update({ calendarEventId: eventId });
-    }
-  }catch(e){ showToast("日曆同步失敗（不影響假單本身）："+(e.message||'')); }
-}
-async function removeLeaveFromCalendar(leaveData){
-  if(!leaveData || !leaveData.calendarEventId) return;
-  try{ await deleteCalendarEvent(leaveData.calendarEventId); }catch(e){ /* 忽略錯誤，不影響刪除假單本身 */ }
-}
-
-/* 公休／颱風假新增、刪除時同步 */
-async function syncTyphoonCalendar(typhoonId, typhoonData){
-  try{
-    const summary = `公休（${typhoonData.store}）${typhoonData.note ? '：'+typhoonData.note : ''}`;
-    const eventId = await createCalendarEvent(summary, typhoonData.date, typhoonData.date);
-    await db.collection('typhoon_days').doc(typhoonId).update({ calendarEventId: eventId });
-  }catch(e){ showToast("日曆同步失敗（不影響公休設定本身）："+(e.message||'')); }
-}
-async function removeTyphoonFromCalendar(typhoonData){
-  if(!typhoonData || !typhoonData.calendarEventId) return;
-  try{ await deleteCalendarEvent(typhoonData.calendarEventId); }catch(e){}
-}
-
 let CURRENT_USER = null; // {uid, name, store, role}
 let leaveDocsCache = {};
-let currentCat = "全部";
-let invItemsCache = [];
 let viewStore = null; // 目前檢視的分店（區經理可切換）
 
 function isManager(role){ return role === 'store_manager' || role === 'regional_manager'; }
@@ -1306,16 +992,9 @@ function enterApp(){
   document.getElementById('app').style.display = 'block';
   document.getElementById('who-label').textContent = `${CURRENT_USER.name} · ${CURRENT_USER.store} · ${roleLabel(CURRENT_USER.role)}${CURRENT_USER.level ? ' · '+CURRENT_USER.level : ''}`;
   document.getElementById('clock-store-select').value = CURRENT_USER.store;
-  if(driveAccessToken && !window.__googleConnectAlertShown){
-    window.__googleConnectAlertShown = true;
-    const statusEl = document.getElementById('google-connect-status');
-    if(statusEl){ statusEl.textContent = '✅ 已連結（從剛才的授權自動偵測到）'; statusEl.style.color = 'var(--good)'; }
-    checkGrantedScopes();
-  }
   document.getElementById('ann-publish-card').style.display = isManager(CURRENT_USER.role) ? 'block' : 'none';
   document.getElementById('tab-staff').style.display = isManager(CURRENT_USER.role) ? 'block' : 'none';
   document.getElementById('tab-payroll').style.display = isManager(CURRENT_USER.role) ? 'block' : 'none';
-  document.getElementById('team-todo-card').style.display = isManager(CURRENT_USER.role) ? 'block' : 'none';
   document.getElementById('team-ann-todo-card').style.display = isManager(CURRENT_USER.role) ? 'block' : 'none';
   document.getElementById('resign-requests-card').style.display = isManager(CURRENT_USER.role) ? 'block' : 'none';
   document.getElementById('typhoon-card').style.display = isManager(CURRENT_USER.role) ? 'block' : 'none';
@@ -1323,8 +1002,6 @@ function enterApp(){
   document.getElementById('notif-bell').style.display = isManager(CURRENT_USER.role) ? 'inline-block' : 'none';
   document.getElementById('store-location-card').style.display = isManager(CURRENT_USER.role) ? 'block' : 'none';
   document.getElementById('team-attendance-card').style.display = isManager(CURRENT_USER.role) ? 'block' : 'none';
-  document.getElementById('transfer-pending-card').style.display = isManager(CURRENT_USER.role) ? 'block' : 'none';
-  document.getElementById('transfer-settled-card').style.display = isManager(CURRENT_USER.role) ? 'block' : 'none';
   document.getElementById('pending-requests-card').style.display = isManager(CURRENT_USER.role) ? 'block' : 'none';
   document.getElementById('balance-overview-card').style.display = isManager(CURRENT_USER.role) ? 'block' : 'none';
   document.getElementById('ics-card').style.display = isManager(CURRENT_USER.role) ? 'block' : 'none';
@@ -1332,11 +1009,9 @@ function enterApp(){
   document.getElementById('shift-mgr-tools').style.display = isManager(CURRENT_USER.role) ? 'block' : 'none';
 
   viewStore = CURRENT_USER.role === 'regional_manager' ? '全部' : CURRENT_USER.store;
-  document.getElementById('inv-store-label').textContent = viewStore;
   document.getElementById('staff-store-label').textContent = viewStore;
   renderStoreSelectors();
 
-  buildCatTabs();
   populateLeaveTypeSelects();
   populateLeaveHoursSelects();
   loadMyBalance();
@@ -1347,7 +1022,6 @@ function enterApp(){
   loadAnnouncements();
   loadTyphoonDays();
   loadLeaveRequests();
-  // 庫存管理已停用（改用正航），不再載入，省讀取額度
   loadStoreLocations();
   loadMyAttendance();
   checkWifiGate();
@@ -1383,12 +1057,6 @@ function renderStoreSelectors(){
     sel.id = 'leave-store-sel';
     leaveCard.insertBefore(sel, document.getElementById('leave-list'));
   }
-  const invCard = document.getElementById('inv-list').parentElement;
-  if(!document.getElementById('inv-store-sel')){
-    const sel = makeSelect(()=>{ document.getElementById('inv-store-label').textContent = viewStore; });
-    sel.id = 'inv-store-sel';
-    invCard.insertBefore(sel, document.getElementById('cat-tabs'));
-  }
   const staffCard = document.getElementById('staff-list').parentElement;
   if(!document.getElementById('staff-store-sel') && staffCard){
     const sel = makeSelect(()=>{ document.getElementById('staff-store-label').textContent = viewStore; loadStaffList(); });
@@ -1399,7 +1067,7 @@ function renderStoreSelectors(){
 
 /* ---------- Tabs ---------- */
 function switchTab(name){
-  ['ann','todo','leave','checkin','requests','mail','inv','staff','payroll','mypay'].forEach(t=>{
+  ['ann','todo','leave','checkin','requests','mail','staff','payroll','mypay'].forEach(t=>{
     document.getElementById('tab-'+t).classList.toggle('active', t===name);
     document.getElementById('panel-'+t).classList.toggle('active', t===name);
   });
@@ -1721,7 +1389,6 @@ async function submitLeave(){
     document.getElementById('leave-reason').value='';
     document.getElementById('leave-photo').value='';
     if(who.uid === CURRENT_USER.uid) loadMyBalance();
-    if(who.status==='approved') syncLeaveCalendar(docRef.id, { name: who.name, type, start, end });
   }).catch(e=>showToast("送出失敗："+e.message));
 }
 
@@ -1910,7 +1577,6 @@ function openDayEditor(dateStr){
 async function deleteLeaveRequest(id){
   if(!(await askSafe('確定要刪除這筆假單嗎？此動作無法復原。'))) return;
   const prev = leaveDocsCache[id];
-  if(prev && prev.calendarEventId) removeLeaveFromCalendar(prev);
   db.collection('leave_requests').doc(id).delete().then(()=>{ showToast("已刪除"); openDayEditor(document.getElementById('day-editor-title').textContent.replace(' 假單','')); });
 }
 
@@ -1942,7 +1608,6 @@ async function submitQuickLeave(){
     closeModal('modal-quick-leave');
     if(who.uid === CURRENT_USER.uid) loadMyBalance();
     showToast(who.byManager ? `已幫 ${who.name} 排好假` : who.status==='approved' ? "已排休（不需審核）" : "已送出申請");
-    if(who.status==='approved') syncLeaveCalendar(docRef.id, { name: who.name, type, start: date, end: date });
   }).catch(e=>showToast("送出失敗："+e.message));
 }
 function openEditLeave(id){
@@ -1969,9 +1634,6 @@ function saveEditLeave(){
     .then(()=>{
       closeModal('modal-edit-leave');
       showToast("已修改假單內容");
-      if(prev && (prev.status === 'approved' || prev.calendarEventId)){
-        syncLeaveCalendar(id, { name: prev.name, type, start, end, calendarEventId: prev.calendarEventId });
-      }
     });
 }
 
@@ -1979,218 +1641,13 @@ function setLeaveStatus(id, status){
   const prev = leaveDocsCache[id];
   db.collection('leave_requests').doc(id).update({status, seenByRequester:false}).then(()=>{
     showToast("已更新狀態");
-    if(status === 'approved'){
-      syncLeaveCalendar(id, { name: prev?.name, type: prev?.type, start: prev?.start, end: prev?.end, calendarEventId: prev?.calendarEventId });
-    } else if(prev && prev.calendarEventId){
-      removeLeaveFromCalendar(prev);
-      db.collection('leave_requests').doc(id).update({ calendarEventId: firebase.firestore.FieldValue.delete() });
-    }
   });
-}
-
-/* ---------- 庫存管理（點擊式 +/-） ---------- */
-const CATS = ["全部","螢幕總成","電池","尾插排線","主機板料件","其他"];
-function buildCatTabs(){
-  const wrap = document.getElementById('cat-tabs'); wrap.innerHTML = '';
-  CATS.forEach(c=>{
-    const b = document.createElement('button');
-    b.textContent = c; b.className = c===currentCat ? 'active' : '';
-    b.onclick = ()=>{ currentCat = c; buildCatTabs(); renderInventory(); };
-    wrap.appendChild(b);
-  });
-}
-
-function loadInventory(){
-  let itemsQ = db.collection('inventory_items');
-  if(viewStore !== '全部') itemsQ = itemsQ.where('store','==',viewStore);
-  itemsQ.onSnapshot(snap=>{
-      invItemsCache = [];
-      snap.forEach(doc=> invItemsCache.push({id:doc.id, ...doc.data()}));
-      renderInventory();
-    }, ()=>{ document.getElementById('inv-list').innerHTML = '<div class="empty">讀取失敗，請檢查 Firebase 設定</div>'; });
-
-  let logQ = db.collection('inventory_transactions').orderBy('createdAt','desc').limit(20);
-  if(viewStore !== '全部') logQ = logQ.where('store','==',viewStore);
-  logQ.onSnapshot(snap=>{
-      const log = document.getElementById('inv-log');
-      if(snap.empty){ log.innerHTML = '<div class="empty">尚無紀錄</div>'; return; }
-      log.innerHTML = '';
-      snap.forEach(doc=>{
-        const d = doc.data();
-        const div = document.createElement('div');
-        div.className = 'item';
-        div.innerHTML = `
-          <div class="item-head"><strong>${d.type==='in'?'進貨':'領用/出貨'} · ${escapeHtml(d.itemName||'')}</strong><span class="mono">${d.type==='in'?'+':'-'}${d.qty}</span></div>
-          <div class="item-meta">${d.by||''}</div>`;
-        log.appendChild(div);
-      });
-    });
-}
-
-function renderInventory(){
-  const list = document.getElementById('inv-list');
-  const filtered = currentCat==='全部' ? invItemsCache : invItemsCache.filter(i=>i.category===currentCat);
-  if(filtered.length===0){ list.innerHTML = '<div class="empty">此分類尚無品項</div>'; return; }
-  list.innerHTML = '';
-  filtered.sort((a,b)=>(a.qty-a.minQty)-(b.qty-b.minQty));
-  filtered.forEach(item=>{
-    const low = item.qty <= (item.minQty ?? 0);
-    const row = document.createElement('div');
-    row.className = 'stock-row' + (low ? ' stock-low' : '');
-    row.innerHTML = `
-      <div>
-        <div class="stock-name">${escapeHtml(item.name)}</div>
-        <div class="stock-meta">${item.category} · 安全庫存 ${item.minQty ?? 0}${low ? ' · ⚠ 偏低' : ''}</div>
-      </div>
-      <div class="stepper">
-        <button class="minus" onclick="quickAdjust('${item.id}','${escapeAttr(item.name)}','${item.store}',-1)">−</button>
-        <span class="qty">${item.qty}</span>
-        <button onclick="quickAdjust('${item.id}','${escapeAttr(item.name)}','${item.store}',1)">+</button>
-      </div>
-    `;
-    list.appendChild(row);
-  });
-}
-
-function quickAdjust(id, name, store, delta){
-  const itemRef = db.collection('inventory_items').doc(id);
-  db.runTransaction(async (tx)=>{
-    const doc = await tx.get(itemRef);
-    if(!doc.exists) throw "品項不存在";
-    const cur = doc.data().qty || 0;
-    const next = Math.max(0, cur + delta);
-    tx.update(itemRef, { qty: next });
-  }).then(()=>{
-    db.collection('inventory_transactions').add({
-      itemId: id, itemName: name, store,
-      type: delta > 0 ? 'in' : 'out', qty: Math.abs(delta),
-      by: CURRENT_USER.name, createdAt: firebase.firestore.FieldValue.serverTimestamp()
-    });
-  }).catch(e=>showToast("更新失敗："+e));
-}
-
-function openAddItemModal(){
-  document.getElementById('new-item-name').value='';
-  document.getElementById('new-item-qty').value=0;
-  document.getElementById('new-item-min').value=2;
-  document.getElementById('modal-additem').classList.add('active');
-}
-function confirmAddItem(){
-  const name = document.getElementById('new-item-name').value.trim();
-  const category = document.getElementById('new-item-cat').value;
-  const qty = parseInt(document.getElementById('new-item-qty').value,10) || 0;
-  const minQty = parseInt(document.getElementById('new-item-min').value,10) || 0;
-  if(!name){ showToast("請輸入品項名稱"); return; }
-  const targetStore = viewStore !== '全部' ? viewStore : CURRENT_USER.store;
-  db.collection('inventory_items').add({
-    name, category, qty, minQty, store: targetStore,
-    createdAt: firebase.firestore.FieldValue.serverTimestamp()
-  }).then(()=>{ closeModal('modal-additem'); showToast(`已新增品項（${targetStore}）`); })
-    .catch(e=>showToast("新增失敗："+e.message));
 }
 
 function openPhoto(dataUrl){
   document.getElementById('photo-full').src = dataUrl;
   document.getElementById('modal-photo').classList.add('active');
 }
-
-/* ---------- 調料申請（分店互相調借料件） ---------- */
-const ALL_STORES = ['楠梓店','德賢店'];
-
-function initTransferStoreOptions(){
-  const sel = document.getElementById('xfer-store');
-  if(!sel) return;
-  const options = ALL_STORES.filter(s => s !== CURRENT_USER.store);
-  sel.innerHTML = options.map(s=>`<option value="${s}">${s}</option>`).join('');
-}
-
-function submitTransferRequest(){
-  const date = document.getElementById('xfer-date').value;
-  const model = document.getElementById('xfer-model').value.trim();
-  const lendingStore = document.getElementById('xfer-store').value;
-  if(!date || !model || !lendingStore){ showToast("請填寫完整資料"); return; }
-  db.collection('material_transfers').add({
-    date, model, requestingStore: CURRENT_USER.store, lendingStore,
-    requestedBy: CURRENT_USER.name, status: 'pending',
-    returned: false, returnDate: '', amount: 0,
-    createdAt: firebase.firestore.FieldValue.serverTimestamp()
-  }).then(()=>{
-    showToast("已送出調料申請");
-    document.getElementById('xfer-model').value = '';
-  }).catch(e=> showToast("送出失敗："+e.message));
-}
-
-function loadMyTransferRequests(){
-  db.collection('material_transfers').where('requestingStore','==',CURRENT_USER.store).orderBy('createdAt','desc').limit(50)
-    .onSnapshot(snap=>{
-      const list = document.getElementById('my-transfer-list');
-      if(snap.empty){ list.innerHTML = '<div class="empty">尚無申請紀錄</div>'; return; }
-      list.innerHTML = '';
-      snap.forEach(doc=>{
-        const d = doc.data();
-        const div = document.createElement('div');
-        div.className = 'item';
-        div.innerHTML = `
-          <div class="item-head"><strong>${d.date} · ${escapeHtml(d.model)}</strong><span class="badge ${d.status==='settled'?'approved':'pending'}">${d.status==='settled'?'已核銷':'處理中'}</span></div>
-          <div class="item-meta">向 ${d.lendingStore} 調借　申請人：${d.requestedBy}</div>
-        `;
-        list.appendChild(div);
-      });
-    }, ()=>{ document.getElementById('my-transfer-list').innerHTML = '<div class="empty">讀取失敗，可能需要建立索引</div>'; });
-}
-
-function transferRowHtml(id, d){
-  return `
-    <div class="item" id="xfer-row-${id}">
-      <div class="item-head"><strong>${d.requestingStore} 向 ${d.lendingStore} 調借</strong></div>
-      <div class="item-meta">${d.date} · ${escapeHtml(d.model)}　申請人：${d.requestedBy}</div>
-      <div class="rowline" style="margin-top:8px;">
-        <div class="field" style="margin-bottom:0;"><label>歸還日期</label><input type="date" value="${d.returnDate||''}" onchange="updateTransferField('${id}','returnDate',this.value)"></div>
-        <div class="field" style="margin-bottom:0;"><label>金額</label><input type="number" id="xfer-amt-${id}" value="${d.amount||0}" ${d.returned?'disabled':''} onchange="updateTransferField('${id}','amount',Number(this.value))"></div>
-      </div>
-      <div class="item-actions" style="align-items:center;margin-top:8px;">
-        <label style="display:flex;align-items:center;gap:6px;font-size:13px;flex:1;">
-          <input type="checkbox" ${d.returned?'checked':''} onchange="toggleTransferReturned('${id}', this.checked)"> 料件歸還
-        </label>
-        ${d.status==='pending' ? `<button class="btn-primary btn-sm" onclick="settleTransfer('${id}')">核銷</button>` : ''}
-      </div>
-    </div>
-  `;
-}
-
-function loadPendingTransfers(){
-  let q = db.collection('material_transfers').where('status','==','pending');
-  if(viewStore !== '全部') q = q.where('lendingStore','==',viewStore);
-  q.onSnapshot(snap=>{
-    const list = document.getElementById('transfer-pending-list');
-    if(snap.empty){ list.innerHTML = '<div class="empty">尚無申請</div>'; return; }
-    list.innerHTML = snap.docs.map(doc=> transferRowHtml(doc.id, doc.data())).join('');
-  }, ()=>{ document.getElementById('transfer-pending-list').innerHTML = '<div class="empty">讀取失敗，可能需要建立索引</div>'; });
-}
-
-function loadSettledTransfers(){
-  let q = db.collection('material_transfers').where('status','==','settled').orderBy('createdAt','desc').limit(50);
-  if(viewStore !== '全部') q = q.where('lendingStore','==',viewStore);
-  q.onSnapshot(snap=>{
-    const list = document.getElementById('transfer-settled-list');
-    if(snap.empty){ list.innerHTML = '<div class="empty">尚無紀錄</div>'; return; }
-    list.innerHTML = snap.docs.map(doc=> transferRowHtml(doc.id, doc.data())).join('');
-  }, ()=>{ document.getElementById('transfer-settled-list').innerHTML = '<div class="empty">讀取失敗，可能需要建立索引</div>'; });
-}
-
-function updateTransferField(id, field, value){
-  db.collection('material_transfers').doc(id).update({ [field]: value });
-}
-function toggleTransferReturned(id, checked){
-  const amtInput = document.getElementById(`xfer-amt-${id}`);
-  if(amtInput) amtInput.disabled = checked;
-  db.collection('material_transfers').doc(id).update({ returned: checked, amount: checked ? 0 : (Number(amtInput?.value)||0) });
-}
-function settleTransfer(id){
-  db.collection('material_transfers').doc(id).update({ status:'settled', settledBy: CURRENT_USER.name, settledAt: firebase.firestore.FieldValue.serverTimestamp() })
-    .then(()=> showToast("已核銷，紀錄移到核銷紀錄"));
-}
-
 
 /* ---------- 離職：員工填離職申請表 → 區經理審核 → 產生離職 PDF、帳號停用（不能恢復） ---------- */
 function isRegional(){ return CURRENT_USER && CURRENT_USER.role === 'regional_manager'; }
@@ -2383,16 +1840,7 @@ function rejectAccount(uid){
 /* ---------- 薪資管理 ---------- */
 let employeesCache = [];
 let prPtWorkDays = null;
-const KPI_ITEMS = [
-  { key:'lossControl', label:'損料控制', weight:0.20, desc:'損耗率是否在標準範圍內？高單價成本影響核計分，毀損客人手機該項即為0分。' },
-  { key:'complaintHandling', label:'客訴處理/預防', weight:0.20, desc:'當月客訴事件、處理滿意度及是否重複犯錯。發生嚴重客訴，該項即為0分。' },
-  { key:'generalReview', label:'綜合評比/考核', weight:0.10, desc:'主管/店長對其日常作業規範、整潔度之評比。' },
-  { key:'targetAchievement', label:'業務目標達成率', weight:0.30, desc:'依當月設定之維修/配件銷售目標完成比例計分。' },
-  { key:'attendance', label:'出勤紀錄', weight:0.05, desc:'是否準時上下班、有無遲到早退或異常請假。' },
-  { key:'efficiency', label:'工作效率', weight:0.05, desc:'能否在時間內妥善安排交辦事項及維修進度。' },
-  { key:'teamwork', label:'團隊合作', weight:0.05, desc:'與同事間溝通是否順暢，是否願意主動協助他人。' },
-  { key:'policyCompliance', label:'行政配合/政策執行', weight:0.05, desc:'參加會議並配合公司政策執行，配合行政作業。無法配合，該項即為0分。' }
-];
+// 2026-12-23 刪除：績效評分 8 項與績效獎金（老闆沒在用；獎金改用「其他加項」）
 
 function loadPayrollEmployeeOptions(){
   let q = db.collection('employees');
@@ -2408,7 +1856,6 @@ function loadPayrollEmployeeOptions(){
     populateEmpSelect('comp-emp'); populateEmpSelect('coach-emp');
     { const cl = document.getElementById('comp-ledger-emp'); const had = cl.value; populateEmpSelect('comp-ledger-emp'); if(!had){ cl.value = CURRENT_USER.uid; } if(cl.value !== had) loadCompLedger(); }
     renderShiftTable();
-    loadTeamTodoOverview();
     loadTeamAnnouncementTodoOverview();
   });
   const monthInput = document.getElementById('pr-month');
@@ -2431,7 +1878,6 @@ function addTyphoonDay(){
   }).then((docRef)=>{
     showToast(`已新增 ${store} 公休日`);
     document.getElementById('typhoon-note').value='';
-    syncTyphoonCalendar(docRef.id, { date, note, store });
   });
 }
 function loadTyphoonDays(){
@@ -2457,7 +1903,6 @@ function loadTyphoonDays(){
 }
 function deleteTyphoonDay(id){
   const prev = typhoonCache.find(t=>t.id===id);
-  if(prev && prev.calendarEventId) removeTyphoonFromCalendar(prev);
   db.collection('typhoon_days').doc(id).delete().then(()=>showToast("已刪除"));
 }
 
@@ -2648,17 +2093,7 @@ async function calcPayroll(){
   extraItemSeq = 0;
   addExtraItemRow();
 
-  // 績效評分欄位
-  const scoreFields = document.getElementById('pr-score-fields');
-  scoreFields.innerHTML = KPI_ITEMS.map(k=>`
-    <div class="rowline" style="align-items:center;margin-top:6px;">
-      <div style="flex:2;font-size:12px;">${k.label}（滿分 ${Math.round(k.weight*100)} 分）</div>
-      <input type="number" min="0" max="${Math.round(k.weight*100)}" value="0" style="flex:1;" id="score-${k.key}" oninput="updatePayrollTotals()">
-    </div>
-  `).join('');
-
   document.getElementById('pr-adjust').value = 0;
-  document.getElementById('pr-bonus-base').value = 0;
   document.getElementById('pr-gross-profit').value = 0;
   await payrollPrefill(emp, month);
   await restorePayrollRecord(uid, month);
@@ -2688,24 +2123,6 @@ function collectExtraItems(){
 }
 
 function updatePayrollTotals(){
-  let totalScore = 0;
-  KPI_ITEMS.forEach(k=>{
-    const cap = Math.round(k.weight*100);
-    const val = Math.min(Number(document.getElementById('score-'+k.key).value) || 0, cap);
-    totalScore += val;
-  });
-  totalScore = Math.round(totalScore * 10) / 10;
-  document.getElementById('pr-total-score').textContent = totalScore;
-
-  const bonusBase = Number(document.getElementById('pr-bonus-base').value) || 0;
-  let tierPercent = 0, tierLabel = '';
-  if(totalScore >= 80){ tierPercent = 0.8; tierLabel = '達 80 分以上，獎金 80% 發放'; }
-  else if(totalScore >= 60){ tierPercent = 0.5; tierLabel = '60~79 分，獎金 50% 發放'; }
-  else { tierPercent = 0; tierLabel = '未滿 60 分，不發放分紅'; }
-  const bonusAmount = Math.round(bonusBase * tierPercent);
-  document.getElementById('pr-bonus').textContent = '+' + bonusAmount.toLocaleString();
-  document.getElementById('pr-bonus-tier').textContent = tierLabel;
-
   const grossProfit = Number(document.getElementById('pr-gross-profit').value) || 0;
   const profitBonus = calcProfitBonus(grossProfit);
   document.getElementById('pr-profit-bonus').textContent = '+' + profitBonus.toLocaleString();
@@ -2734,13 +2151,11 @@ function updatePayrollTotals(){
 
   const extra = collectExtraItems().reduce((sum,it)=> sum + it.amount, 0);
   const adjust = Number(document.getElementById('pr-adjust').value) || 0;
-  const suggested = prBaseSalary - prTyphoonDeduction - prLeaveDeduction - prLaborIns - prHealthIns + bonusAmount + profitBonus + overtimePay + extra + adjust;
+  const suggested = prBaseSalary - prTyphoonDeduction - prLeaveDeduction - prLaborIns - prHealthIns + profitBonus + overtimePay + extra + adjust;
   document.getElementById('pr-suggested').textContent = suggested.toLocaleString() + ' 元';
 }
 
 function collectPayrollData(){
-  const scores = {};
-  KPI_ITEMS.forEach(k=> scores[k.key] = Number(document.getElementById('score-'+k.key).value) || 0);
   return {
     uid: prCurrentEmployee.id, name: prCurrentEmployee.name, store: prCurrentEmployee.store,
     month: prCurrentMonth, baseSalary: prBaseSalary, isPT: (prCurrentEmployee.employType||'fulltime')==='parttime',
@@ -2748,9 +2163,6 @@ function collectPayrollData(){
     ptWorkDays: prCurrentEmployee.ptPayMode==='daily' ? prPtWorkDays : null,
     typhoonDeduction: prTyphoonDeduction, leaveDeduction: prLeaveDeduction,
     laborInsurance: prLaborIns, healthInsurance: prHealthIns,
-    scores, totalScore: Number(document.getElementById('pr-total-score').textContent),
-    bonusBase: Number(document.getElementById('pr-bonus-base').value) || 0,
-    bonusAmount: Number(document.getElementById('pr-bonus').textContent.replace(/[^0-9-]/g,'')) || 0,
     grossProfit: Number(document.getElementById('pr-gross-profit').value) || 0,
     profitBonus: Number(document.getElementById('pr-profit-bonus').textContent.replace(/[^0-9-]/g,'')) || 0,
     overtimeHours: { h1: Number(document.getElementById('ot-h1').value)||0, h2: Number(document.getElementById('ot-h2').value)||0, h3: Number(document.getElementById('ot-h3').value)||0, holidayDays: Number(document.getElementById('ot-holiday-days').value)||0 },
@@ -2779,17 +2191,6 @@ async function savePayrollRecord(){
 
 function printPayslip(){
   const data = collectPayrollData();
-
-  // 評分表各項列
-  const scoreRows = KPI_ITEMS.map(k=>`
-    <tr>
-      <td>${k.label}</td>
-      <td>${k.desc}</td>
-      <td style="text-align:center;">${Math.round(k.weight*100)}%</td>
-      <td style="text-align:center;">${data.scores[k.key]}</td>
-      <td></td>
-    </tr>
-  `).join('');
 
   // 每月打卡表列
   const attRows = data.monthlyAttendance.length ? data.monthlyAttendance.map(d=>`
@@ -2825,8 +2226,6 @@ function printPayslip(){
         <tr><td>事假／病假扣款</td><td>-${data.leaveDeduction.toLocaleString()}</td></tr>
         <tr><td>勞保自付額</td><td>-${data.laborInsurance.toLocaleString()}</td></tr>
         <tr><td>健保自付額</td><td>-${data.healthInsurance.toLocaleString()}</td></tr>
-        <tr><td>績效總分</td><td>${data.totalScore} 分</td></tr>
-        <tr><td>績效獎金</td><td>+${data.bonusAmount.toLocaleString()}</td></tr>
         <tr><td>業績分紅（毛利 ${data.grossProfit.toLocaleString()}）</td><td>+${data.profitBonus.toLocaleString()}</td></tr>
         <tr><td>加班費（平日1.34倍${data.overtimeHours.h1}h／1.67倍${data.overtimeHours.h2}h／休息日${data.overtimeHours.h3}h／例假國定假日${data.overtimeHours.holidayDays}天）</td><td>+${data.overtimePay.toLocaleString()}</td></tr>
         <tr><td>其他加項${data.extraItems.length ? '（'+data.extraItems.map(it=>it.label+' +'+it.amount.toLocaleString()).join('、')+'）' : ''}</td><td>+${data.extra.toLocaleString()}</td></tr>
@@ -2834,21 +2233,6 @@ function printPayslip(){
         <tr class="total"><td>建議薪資合計</td><td>${data.suggestedTotal.toLocaleString()}</td></tr>
       </table>
       <p style="margin-top:16px;font-size:12px;color:#888;">勞健保為依底薪估算之概算金額，正式投保級距請以勞保局／健保署公告為準；此單為系統試算建議金額，實際發放請以公司規定為準。</p>
-    </div>
-
-    <div class="section">
-      <h2>月績效考核表</h2>
-      <p>姓名：${data.name}　月份：${data.month}</p>
-      <table>
-        <tr><th>考核項目</th><th>評比標準</th><th>比重</th><th>得分</th><th>說明/備註</th></tr>
-        ${scoreRows}
-        <tr class="total"><td colspan="3">加權總分</td><td colspan="2">${data.totalScore} 分（未達80%獎金50%發放，低於60%不發放分紅）</td></tr>
-      </table>
-      <p style="margin-top:16px;">優點與進步：＿＿＿＿＿＿＿＿＿＿＿＿＿＿＿＿＿＿＿＿＿＿＿＿＿＿＿＿＿＿＿＿＿＿＿＿</p>
-      <div class="sig-line">
-        <div>主管簽名</div>
-        <div>員工簽名</div>
-      </div>
     </div>
 
     <div class="section">
@@ -2878,8 +2262,6 @@ ${data.isPT ? (data.ptPayMode==='daily' ? `本月工資（日薪制${data.ptWork
 事假／病假扣款：-${data.leaveDeduction.toLocaleString()}
 勞保自付額：-${data.laborInsurance.toLocaleString()}
 健保自付額：-${data.healthInsurance.toLocaleString()}
-績效總分：${data.totalScore} 分
-績效獎金：+${data.bonusAmount.toLocaleString()}
 業績分紅（毛利 ${data.grossProfit.toLocaleString()}）：+${data.profitBonus.toLocaleString()}
 加班費（平日1.34倍${data.overtimeHours.h1}h／1.67倍${data.overtimeHours.h2}h／休息日${data.overtimeHours.h3}h／例假國定假日${data.overtimeHours.holidayDays}天）：+${data.overtimePay.toLocaleString()}
 其他加項：+${data.extra.toLocaleString()}${data.extraItems.length ? '（'+data.extraItems.map(it=>it.label+' +'+it.amount.toLocaleString()).join('、')+'）' : ''}
@@ -3402,7 +2784,7 @@ function finalizeResignRequest(){
   }).catch(e=>{ btn.disabled = false; showToast("送出失敗："+e.message); });
 }
 
-/* ---------- 申請專區（補打卡／薪資條／生日禮金／自願離職） ---------- */
+/* ---------- 申請專區（補打卡／加班／自願離職） ---------- */
 function toggleResignDateField(){
   const cat = document.getElementById('req-category').value;
   document.getElementById('req-resign-date-field').style.display = cat === '自願離職' ? 'block' : 'none';
@@ -3784,34 +3166,6 @@ function formatTenure(hireDateStr){
 }
 
 /* ---------- 員工管理 / 基本資料 ---------- */
-async function loadTeamTodoOverview(){
-  const list = document.getElementById('team-todo-list');
-  if(!employeesCache.length){ list.innerHTML = '<div class="empty">尚無員工資料</div>'; return; }
-  const now = new Date();
-  const monthStart = `${now.getFullYear()}-${String(now.getMonth()+1).padStart(2,'0')}-01`;
-  const active = employeesCache.filter(e => (e.status||'在職') === '在職' && (e.employType||'fulltime') !== 'parttime' && e.role !== 'regional_manager');   // 區經理免打卡
-
-  const results = await Promise.all(active.map(async e=>{
-    const snap = await db.collection('attendance').where('uid','==',e.id).orderBy('createdAt','desc').limit(120).get();
-    const records = snap.docs.map(doc=>{
-      const d = doc.data();
-      const t = d.createdAt ? d.createdAt.toDate() : null;
-      return t ? { type:d.type, time:t } : null;
-    }).filter(Boolean).filter(r => `${r.time.getFullYear()}-${String(r.time.getMonth()+1).padStart(2,'0')}-01` === monthStart);
-    const missing = computeMissingDays(e.id, e.store, e.hireDate, records, e.weeklyOff);
-    return { name: e.name, store: e.store, missing };
-  }));
-
-  const withIssues = results.filter(r => r.missing.length > 0);
-  if(withIssues.length === 0){ list.innerHTML = '<div class="empty">本月無人有未完成打卡的待辦事項</div>'; return; }
-  list.innerHTML = withIssues.map(r=>`
-    <div class="item">
-      <div class="item-head"><strong>${escapeHtml(r.name)} · ${r.store}</strong><span class="mono late-tag">${r.missing.length} 天</span></div>
-      <div class="item-meta">${r.missing.map(formatMissingDay).join('、')}</div>
-    </div>
-  `).join('');
-}
-
 function loadDepartureRecords(){
   // 以員工資料的「離職」狀態為準（舊的離職員工可能沒有申請單），每位都可以下載離職 PDF
   let q = db.collection('employees').where('status','==','離職');
@@ -4763,8 +4117,7 @@ async function restorePayrollRecord(uid, month){
   prRecordStatus = rec ? (rec.status || 'draft') : '';
   if(rec){
     const set = (id, v) => { const el = document.getElementById(id); if(el && v !== undefined) el.value = v; };
-    KPI_ITEMS.forEach(k=> set('score-'+k.key, (rec.scores||{})[k.key]));
-    set('pr-bonus-base', rec.bonusBase); set('pr-gross-profit', rec.grossProfit); set('pr-adjust', rec.adjust);
+    set('pr-gross-profit', rec.grossProfit); set('pr-adjust', rec.adjust);
     const oh = rec.overtimeHours || {};
     set('ot-h1', oh.h1); set('ot-h2', oh.h2); set('ot-h3', oh.h3); set('ot-holiday-days', oh.holidayDays);
     if(Array.isArray(rec.extraItems)){
@@ -4928,7 +4281,7 @@ function payslipTableHtml(d){
     ['勞保自付額', '-' + n(d.laborInsurance)],
     ['健保自付額', '-' + n(d.healthInsurance)],
     [`加班費（1.34倍 ${oh.h1||0}h／1.67倍 ${oh.h2||0}h／休息日 ${oh.h3||0}h／例假國定 ${oh.holidayDays||0}天）`, '+' + n(d.overtimePay)],
-    [`績效獎金（${d.totalScore||0} 分）`, '+' + n(d.bonusAmount)],
+    ...(d.bonusAmount ? [[`績效獎金（${d.totalScore||0} 分）`, '+' + n(d.bonusAmount)]] : []),   // 舊薪資單才有
     ['業績分紅', '+' + n(d.profitBonus)],
     ...((d.extraItems||[]).map(it => [escapeHtml(it.label||'其他加項'), '+' + n(it.amount)])),
     ['其他調整', n(d.adjust)]
